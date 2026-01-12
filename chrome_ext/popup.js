@@ -1,6 +1,8 @@
 ﻿const btnOpen = document.getElementById("btnOpen");
 const statusEl = document.getElementById("status");
-function setStatus(msg) { if (statusEl) statusEl.textContent = msg || ""; }
+function setStatus(msg) {
+  if (statusEl) statusEl.textContent = msg || "";
+}
 
 async function getActiveTab() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -24,10 +26,11 @@ btnOpen?.addEventListener("click", async () => {
           let feed = document.querySelector('div[role="feed"]');
           if (feed) return feed;
 
+          // 代替：スクロール可能で高さが大きいものを探す
           const candidates = Array.from(document.querySelectorAll("div"))
             .filter((d) => {
               const st = getComputedStyle(d);
-              const scrollable = (st.overflowY === "auto" || st.overflowY === "scroll");
+              const scrollable = st.overflowY === "auto" || st.overflowY === "scroll";
               return scrollable && d.scrollHeight > d.clientHeight + 200;
             })
             .sort((a, b) => b.scrollHeight - a.scrollHeight);
@@ -38,7 +41,7 @@ btnOpen?.addEventListener("click", async () => {
         const feed = pickFeed();
         if (!feed) return { count: 0, joinedText: "" };
 
-        // 1) スクロールで件数増やす
+        // 1) スクロールしてロード
         const SCROLL_STEPS = 14;
         for (let i = 0; i < SCROLL_STEPS; i++) {
           feed.scrollTop = feed.scrollHeight;
@@ -53,7 +56,10 @@ btnOpen?.addEventListener("click", async () => {
             const t = (b.textContent || "").trim();
             if (!t) continue;
             if (t === "もっと見る" || t.includes("もっと見る") || t.includes("全文") || t.includes("さらに表示")) {
-              try { b.click(); clicked++; } catch {}
+              try {
+                b.click();
+                clicked++;
+              } catch {}
             }
           }
           return clicked;
@@ -83,7 +89,7 @@ btnOpen?.addEventListener("click", async () => {
           const m2 = aria.match(/([1-5])\s*star/i);
           if (m2) return Number(m2[1]);
 
-          const stars = ((aria.match(/★/g) || []).length);
+          const stars = (aria.match(/★/g) || []).length;
           if (stars >= 1 && stars <= 5) return stars;
 
           return null;
@@ -147,7 +153,8 @@ btnOpen?.addEventListener("click", async () => {
     const t = data?.token;
     if (!t) throw new Error("tokenが取得できませんでした");
 
-    const url = `http://localhost:3000/check?t=${encodeURIComponent(t)}&autorun=1`;
+    // ✅ ここが重要：token= に統一
+    const url = `http://localhost:3000/check?token=${encodeURIComponent(t)}&autorun=1`;
     await chrome.tabs.create({ url });
 
     setStatus(`サイトを開きました（取得：${count}件）`);

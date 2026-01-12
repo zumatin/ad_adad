@@ -2,14 +2,17 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import dynamic from "next/dynamic";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { RadialProgress } from "@/components/ui/radial-progress";
-import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
+
+// ✅ Radix(Accordion)はSSRから外す（hydration mismatch根絶）
+const DebugAccordion = dynamic(() => import("@/components/DebugAccordion"), { ssr: false });
 
 type Review = { text: string; stars: number | null };
 type Result = {
@@ -17,7 +20,7 @@ type Result = {
   verdict: string;
   metrics: Record<string, any>;
   stars_breakdown: Record<string, number>;
-  samples: Record<string, Review[]>; // 1..5, unknown
+  samples: Record<string, Review[]>;
 };
 
 function verdictVariant(v: string): "default" | "secondary" | "destructive" {
@@ -57,9 +60,7 @@ function SampleCard({ r, tone }: { r: Review; tone: "high" | "mid" | "low" }) {
   return (
     <div className={`rounded-xl border ${style} p-4 space-y-2`}>
       <div className="flex items-center justify-between">
-        <div className={`text-xs px-2 py-1 rounded-full border ${badge}`}>
-          {r.stars ? `${r.stars}★` : "★不明"}
-        </div>
+        <div className={`text-xs px-2 py-1 rounded-full border ${badge}`}>{r.stars ? `${r.stars}★` : "★不明"}</div>
       </div>
       <div className="text-sm leading-6 whitespace-pre-wrap break-words">{r.text}</div>
     </div>
@@ -84,17 +85,24 @@ function isProbablyGoogleMapsUrl(s: string) {
 export default function CheckPage() {
   const sp = useSearchParams();
 
-  const [mode, setMode] = useState<"url" | "text">("url"); // default: URL
+  const [mode, setMode] = useState<"url" | "text">("url");
   const [placeUrl, setPlaceUrl] = useState("");
   const [text, setText] = useState("");
 
   const [result, setResult] = useState<Result | null>(null);
   const [loading, setLoading] = useState(false);
 
+  // ✅ 自動復元/自動解析が失敗したら画面に出す
+  const [autoError, setAutoError] = useState("");
+
   const resultRef = useRef<HTMLDivElement | null>(null);
 
-  // 既存の拡張: ?r=...&autorun=1 を継続対応
+  // 旧方式（?r=...）も維持
   const incomingText = useMemo(() => sp.get("r") ?? "", [sp]);
+
+  // ✅ token / t 両対応（優先 token）
+  const incomingToken = useMemo(() => sp.get("token") ?? sp.get("t") ?? "", [sp]);
+
   const autorun = useMemo(() => sp.get("autorun") === "1", [sp]);
 
   async function runCheck(input: string) {
@@ -106,6 +114,12 @@ export default function CheckPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: input }),
       });
+
+      if (!res.ok) {
+        const msg = await res.text().catch(() => "");
+        throw new Error(`/api/check failed: ${res.status} ${msg}`);
+      }
+
       const json = (await res.json()) as Result;
       setResult(json);
       setTimeout(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
@@ -114,9 +128,50 @@ export default function CheckPage() {
     }
   }
 
-  // 拡張から来たテキストは自動で text モードへ
+  // ✅ token で来た場合：/api/push から本文復元→autorunなら解析
+  useEffect(() => {
+    if (!incomingToken) return;
+
+    setAutoError("");
+
+    (async () => {
+      try {
+        let res = await fetch(`/api/push?token=${encodeURIComponent(incomingToken)}`);
+
+        // 失敗したら t= でも復元（サーバが t を見る構成でも動く）
+        if (!res.ok) {
+          const res2 = await fetch(`/api/push?t=${encodeURIComponent(incomingToken)}`);
+          if (res2.ok) res = res2;
+        }
+
+        if (!res.ok) {
+          throw new Error(`/api/push restore failed: ${res.status}`);
+        }
+
+        const json: any = await res.json();
+        const txt = typeof json?.text === "string" ? json.text : "";
+        if (!txt.trim()) {
+          throw new Error("復元したテキストが空です（/api/push保存失敗の可能性）");
+        }
+
+        setText(txt);
+        setMode("text");
+
+        if (autorun) setTimeout(() => runCheck(txt), 50);
+      } catch (e: unknown) {
+        console.error(e);
+        if (e instanceof Error) setAutoError(e.message);
+        else setAutoError(String(e));
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [incomingToken, autorun]);
+
+  // ✅ 旧：?r=... で来た場合（後方互換）
   useEffect(() => {
     if (!incomingText) return;
+    setAutoError("");
+
     const decoded = decodeURIComponent(incomingText);
     setText(decoded);
     setMode("text");
@@ -127,7 +182,6 @@ export default function CheckPage() {
   const count = result?.metrics?.["口コミ件数"] ?? 0;
   const b = result?.stars_breakdown ?? { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, unknown: 0 };
 
-  // 代表口コミ：5は2件、4/3/2は各1件、1は2件（要望）
   const samples = result?.samples ?? {};
   const pick = (k: string, n: number) => (samples[k] ?? []).slice(0, n);
 
@@ -143,33 +197,35 @@ export default function CheckPage() {
     <main className="mx-auto max-w-3xl p-6 space-y-6">
       <header className="space-y-1">
         <h1 className="text-3xl font-bold tracking-tight">口コミ健全度チェック</h1>
-        <p className="text-muted-foreground">
-          ※ 口コミテキストの傾向を示す参考情報です。事実認定や店舗評価は行いません。
-        </p>
+        <p className="text-muted-foreground">※ 口コミテキストの傾向を示す参考情報です。事実認定や店舗評価は行いません。</p>
       </header>
 
       <div ref={resultRef} />
 
-      {/* 入力（最小UI：デフォルトはURL） */}
+      {autoError && (
+        <Card className="border-red-200 bg-red-50/30">
+          <CardHeader>
+            <CardTitle className="text-base">自動解析に失敗しました</CardTitle>
+          </CardHeader>
+          <CardContent className="text-sm text-red-700 space-y-2">
+            <div>{autoError}</div>
+            <div className="text-xs text-red-700/80">
+              /api/push が 404 なら route.ts 未反映、/api/check が 500 なら解析API側です。
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       <Card>
         <CardHeader>
           <CardTitle>入力</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          {/* mode switch */}
           <div className="flex gap-2">
-            <Button
-              type="button"
-              variant={mode === "url" ? "default" : "outline"}
-              onClick={() => setMode("url")}
-            >
+            <Button type="button" variant={mode === "url" ? "default" : "outline"} onClick={() => setMode("url")}>
               共有URL（おすすめ）
             </Button>
-            <Button
-              type="button"
-              variant={mode === "text" ? "default" : "outline"}
-              onClick={() => setMode("text")}
-            >
+            <Button type="button" variant={mode === "text" ? "default" : "outline"} onClick={() => setMode("text")}>
               口コミテキスト
             </Button>
           </div>
@@ -177,11 +233,7 @@ export default function CheckPage() {
           {mode === "url" ? (
             <div className="space-y-3">
               <div className="text-sm text-muted-foreground">
-                Googleマップ（アプリ/ブラウザ）で <b>「共有」→「リンクをコピー」</b> したURLを貼ってください。
-                <br />
-                <span className="text-xs">
-                  ※ 現段階ではURLから自動で口コミ本文を取得しません（規約/安定性配慮）。貼り付けを最短化する導線として使います。
-                </span>
+                Googleマップで <b>「共有」→「リンクをコピー」</b> したURLを貼ってください。
               </div>
 
               <Textarea
@@ -191,65 +243,29 @@ export default function CheckPage() {
                 className="min-h-[90px]"
               />
 
-              {!urlLooksOk && (
-                <div className="text-sm text-red-600">
-                  URLの形式がGoogleマップっぽくありません。共有リンクを貼れているか確認してください。
-                </div>
-              )}
+              {!urlLooksOk && <div className="text-sm text-red-600">URLの形式がGoogleマップっぽくありません。</div>}
 
               <div className="flex flex-wrap gap-3">
                 <Button
                   type="button"
                   disabled={!placeUrl.trim() || !urlLooksOk}
-                  onClick={() => {
-                    // URLを新規タブで開いて、口コミ画面へ誘導する（自動取得はしない）
-                    window.open(placeUrl.trim(), "_blank", "noopener,noreferrer");
-                  }}
+                  onClick={() => window.open(placeUrl.trim(), "_blank", "noopener,noreferrer")}
                 >
-                  マップを開く（口コミを表示）
+                  マップを開く
                 </Button>
 
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    // テキストモードへ移動して「貼るだけ」にする
-                    setMode("text");
-                    setTimeout(() => {
-                      // iOS向け：自動貼り付けは期待せず、UI誘導だけ
-                    }, 0);
-                  }}
-                >
+                <Button type="button" variant="outline" onClick={() => setMode("text")}>
                   次へ（テキスト貼り付けへ）
                 </Button>
 
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    setPlaceUrl("");
-                  }}
-                >
+                <Button type="button" variant="outline" onClick={() => setPlaceUrl("")}>
                   クリア
                 </Button>
-              </div>
-
-              <div className="rounded-xl border p-4 text-sm space-y-2 bg-muted/30">
-                <div className="font-medium">最短の手順（iPhone）</div>
-                <ol className="list-decimal pl-5 space-y-1 text-muted-foreground">
-                  <li>Googleマップで店舗を開く → 共有 → リンクをコピー</li>
-                  <li>ここに貼る → 「マップを開く」</li>
-                  <li>マップで口コミを表示 → 必要な範囲をコピーして下の「口コミテキスト」に貼る</li>
-                </ol>
               </div>
             </div>
           ) : (
             <div className="space-y-3">
-              <div className="text-sm text-muted-foreground">
-                口コミテキストを貼ってください（拡張機能から自動入力も可能）。
-                <br />
-                <span className="text-xs">※ ★が入らなくても解析は可能です（星内訳は不明扱いになります）。</span>
-              </div>
+              <div className="text-sm text-muted-foreground">口コミテキストを貼ってください（拡張機能から自動入力も可能）。</div>
 
               <Textarea
                 placeholder="ここに口コミを貼り付け"
@@ -267,6 +283,7 @@ export default function CheckPage() {
                   onClick={() => {
                     setText("");
                     setResult(null);
+                    setAutoError("");
                   }}
                 >
                   クリア
@@ -277,7 +294,6 @@ export default function CheckPage() {
         </CardContent>
       </Card>
 
-      {/* 結論 */}
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle>結果</CardTitle>
@@ -288,12 +304,10 @@ export default function CheckPage() {
           {result ? (
             <>
               <RadialProgress value={result.score} label="健全度スコア" subLabel={`取得：${count}件（入力テキスト）`} />
-
               <Separator />
 
-              {/* 星内訳 */}
               <div className="space-y-3">
-                <div className="text-sm font-medium">星の内訳（直感表示）</div>
+                <div className="text-sm font-medium">星の内訳</div>
                 <div className="space-y-2">
                   <StarBar label="5★" value={b["5"] ?? 0} total={count} />
                   <StarBar label="4★" value={b["4"] ?? 0} total={count} />
@@ -306,7 +320,6 @@ export default function CheckPage() {
 
               <Separator />
 
-              {/* 代表口コミ：要望の並び */}
               <div className="space-y-3">
                 <div className="text-sm font-medium">代表口コミ（抜粋）</div>
 
@@ -348,43 +361,24 @@ export default function CheckPage() {
                   </div>
                 </div>
 
-                <div className="text-xs text-muted-foreground">
-                  ※上記は入力テキストからの“抜粋”です。事実認定ではありません。
-                </div>
+                <div className="text-xs text-muted-foreground">※抜粋です。事実認定ではありません。</div>
               </div>
+
+              {/* ✅ デバッグ（SSRなし） */}
+              <DebugAccordion result={result} />
             </>
           ) : (
-            <div className="text-sm text-muted-foreground">まだ解析結果はありません。入力して「解析する」を押してください。</div>
+            <div className="text-sm text-muted-foreground">まだ解析結果はありません。</div>
           )}
         </CardContent>
       </Card>
 
-      {/* 広告枠 */}
       <Card className="border-dashed">
         <CardHeader>
           <CardTitle className="text-sm text-muted-foreground">近隣の選択肢も見てみる</CardTitle>
         </CardHeader>
         <CardContent className="text-sm text-muted-foreground">（ここに広告・比較リンクを自然に配置）</CardContent>
       </Card>
-
-      {/* デバッグ */}
-      <Accordion type="multiple" className="space-y-2">
-        <AccordionItem value="debug">
-          <AccordionTrigger>解析の詳細（開発者向け）</AccordionTrigger>
-          <AccordionContent>
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">指標（デバッグ）</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <pre className="text-xs whitespace-pre-wrap break-words text-muted-foreground">
-                  {JSON.stringify(result?.metrics ?? {}, null, 2)}
-                </pre>
-              </CardContent>
-            </Card>
-          </AccordionContent>
-        </AccordionItem>
-      </Accordion>
     </main>
   );
 }
