@@ -25,15 +25,21 @@ type Result = {
   samples: { high: Review[]; low: Review[] };
 };
 
-/** 既存の判定ラベル → Badgeの見た目 */
 function verdictVariant(v: string): "default" | "secondary" | "destructive" {
   if (v === "比較的安定") return "default";
   if (v === "やや注意") return "secondary";
   return "destructive";
 }
 
-/** 星内訳の横棒 */
-function StarBar({ label, value, total }: { label: string; value: number; total: number }) {
+/* ==============================
+   A) D) B) UI用ヘルパー
+============================== */
+
+function clamp(n: number, min: number, max: number) {
+  return Math.max(min, Math.min(max, n));
+}
+
+function StarBarRow({ label, value, total }: { label: string; value: number; total: number }) {
   const pct = total ? Math.round((value / total) * 100) : 0;
   return (
     <div className="grid grid-cols-[70px_1fr_60px] items-center gap-3">
@@ -46,10 +52,74 @@ function StarBar({ label, value, total }: { label: string; value: number; total:
   );
 }
 
-/** 代表口コミカード（高評価=緑 / 低評価=赤 / 中間=灰） */
-function SampleCard({ r }: { r: Review }) {
-  const tone: "high" | "mid" | "low" =
-    r.stars === 5 || r.stars === 4 ? "high" : r.stars === 1 || r.stars === 2 ? "low" : "mid";
+/** B) 積層バー（星内訳の直感表示） */
+function RatingStackBar({
+  total,
+  b,
+}: {
+  total: number;
+  b: Record<string, number>;
+}) {
+  // b: {"1":..,"2":..,"3":..,"4":..,"5":..,"unknown":..}
+  const safeTotal = Math.max(0, total);
+  const segs = [
+    { key: "5", label: "5★", className: "bg-emerald-500" },
+    { key: "4", label: "4★", className: "bg-emerald-300" },
+    { key: "3", label: "3★", className: "bg-slate-300" },
+    { key: "2", label: "2★", className: "bg-amber-300" },
+    { key: "1", label: "1★", className: "bg-red-400" },
+    { key: "unknown", label: "不明", className: "bg-slate-400" },
+  ] as const;
+
+  return (
+    <div className="space-y-2">
+      <div className="h-3 w-full overflow-hidden rounded-full bg-muted flex">
+        {segs.map((s) => {
+          const v = b[s.key] ?? 0;
+          const w = safeTotal ? (v / safeTotal) * 100 : 0;
+          if (w <= 0) return null;
+          return <div key={s.key} className={s.className} style={{ width: `${w}%` }} />;
+        })}
+      </div>
+
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+        {segs.map((s) => {
+          const v = b[s.key] ?? 0;
+          if (v <= 0) return null;
+          return (
+            <div key={s.key} className="inline-flex items-center gap-1">
+              <span className={`inline-block h-2 w-2 rounded-full ${s.className}`} />
+              <span>
+                {s.label}: {v}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/* ==============================
+   C) 代表口コミカード（短縮+全文）
+============================== */
+
+function toneFromStars(stars: number | null): "high" | "mid" | "low" {
+  if (stars === 5 || stars === 4) return "high";
+  if (stars === 1 || stars === 2) return "low";
+  return "mid";
+}
+
+function SampleCard({
+  r,
+  defaultCollapsed = true,
+  maxChars = 160,
+}: {
+  r: Review;
+  defaultCollapsed?: boolean;
+  maxChars?: number;
+}) {
+  const tone = toneFromStars(r.stars);
 
   const border =
     tone === "high" ? "border-emerald-200" : tone === "low" ? "border-red-200" : "border-slate-200";
@@ -60,21 +130,44 @@ function SampleCard({ r }: { r: Review }) {
       ? "bg-red-50 text-red-700 border-red-200"
       : "bg-slate-50 text-slate-700 border-slate-200";
 
+  const text = r.text ?? "";
+  const isLong = text.length > maxChars;
+
+  const [collapsed, setCollapsed] = useState(defaultCollapsed);
+
+  const shown = useMemo(() => {
+    if (!isLong) return text;
+    if (!collapsed) return text;
+    return text.slice(0, maxChars) + "…";
+  }, [text, isLong, collapsed, maxChars]);
+
   return (
     <div className={`rounded-xl border ${border} p-4 space-y-2`}>
       <div className="flex items-center justify-between">
         <div className={`text-xs px-2 py-1 rounded-full border ${badge}`}>
           {r.stars ? `${r.stars}★` : "★不明"}
         </div>
+        {isLong && (
+          <button
+            className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+            onClick={() => setCollapsed((v) => !v)}
+            type="button"
+          >
+            {collapsed ? "全文" : "折りたたむ"}
+          </button>
+        )}
       </div>
-      <div className="text-sm leading-6 whitespace-pre-wrap break-words">{r.text}</div>
+
+      <div className="text-sm leading-6 whitespace-pre-wrap break-words">{shown}</div>
     </div>
   );
 }
 
-/* ====== ここから：サーバ(route.ts)と同等の星パース＆分割 ====== */
+/* ==============================
+   入力テキストを星別に抽出（サーバ改造不要）
+============================== */
 
-// 例: 【5つ星】(2か月前) 〜 のような先頭から星を拾う（route.ts準拠）
+// 例: 【5つ星】(2か月前) 〜 のような先頭から星を拾う（あなたのroute.ts準拠）
 function parseStars(line: string): number | null {
   const m1 = line.match(/【\s*([1-5])\s*つ星\s*】/);
   if (m1) return Number(m1[1]);
@@ -95,7 +188,6 @@ function normalize(s: string) {
   return s.trim().replace(/\s+/g, " ");
 }
 
-// route.ts と同じく「空行区切り → 少なければ行区切り」に対応
 function splitReviews(raw: string): Review[] {
   raw = raw.trim();
   if (!raw) return [];
@@ -121,20 +213,20 @@ function splitReviews(raw: string): Review[] {
   return uniq;
 }
 
-/** 星ごとに最大2件ずつ抽出（5→4→3→2→1） */
-function pickSamplesByStarFromText(raw: string, perStar = 2) {
+function pickSamplesByStarFromText(raw: string) {
   const reviews = splitReviews(raw);
-  const map: Record<"5" | "4" | "3" | "2" | "1", Review[]> = { "5": [], "4": [], "3": [], "2": [], "1": [] };
+  const by: Record<"5" | "4" | "3" | "2" | "1", Review[]> = { "5": [], "4": [], "3": [], "2": [], "1": [] };
 
   for (const r of reviews) {
     if (r.stars == null) continue;
-    const k = String(r.stars) as keyof typeof map;
-    if (k in map && map[k].length < perStar) map[k].push(r);
-  }
-  return map;
-}
+    const k = String(r.stars) as keyof typeof by;
+    if (!by[k]) continue;
 
-/* ====== ここまで：星パース＆分割 ====== */
+    const limit = (k === "5" || k === "1") ? 2 : 1; // ★ 5/1=2件、4/3/2=1件
+    if (by[k].length < limit) by[k].push(r);
+  }
+  return by;
+}
 
 export default function CheckPage() {
   const sp = useSearchParams();
@@ -149,7 +241,7 @@ export default function CheckPage() {
   const token = useMemo(() => sp.get("t") ?? "", [sp]);
   const autorun = useMemo(() => sp.get("autorun") === "1", [sp]);
 
-  // （互換）旧r方式も残す（短文のみ想定）
+  // 互換：旧 r= 方式
   const legacyR = useMemo(() => sp.get("r") ?? "", [sp]);
 
   async function runCheck(input: string) {
@@ -161,6 +253,7 @@ export default function CheckPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: input }),
       });
+
       const json = (await res.json()) as Result;
       setResult(json);
 
@@ -209,8 +302,14 @@ export default function CheckPage() {
   const count = (result?.metrics?.["口コミ件数"] as number) ?? 0;
   const b = result?.stars_breakdown ?? ({ 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, unknown: 0 } as any);
 
-  // ✅ UI用：入力テキストから星別サンプルを作る（API改造不要で即動く）
-  const samplesByStar = useMemo(() => pickSamplesByStarFromText(text, 2), [text]);
+  // A/C：代表口コミはUI側で入力から抽出（サーバ改造不要）
+  const samplesByStar = useMemo(() => pickSamplesByStarFromText(text), [text]);
+
+  // D：取得範囲の注記（拡張がスクロールで読めた分＝表示中口コミ）
+  const knownStars = (b["1"] ?? 0) + (b["2"] ?? 0) + (b["3"] ?? 0) + (b["4"] ?? 0) + (b["5"] ?? 0);
+  const unknownStars = b["unknown"] ?? 0;
+  const knownRate = count ? Math.round((knownStars / count) * 100) : 0;
+  const unknownRate = count ? Math.round((unknownStars / count) * 100) : 0;
 
   return (
     <main className="mx-auto max-w-3xl p-6 space-y-6">
@@ -235,53 +334,92 @@ export default function CheckPage() {
             <>
               <RadialProgress value={result.score} label="健全度スコア" subLabel={`取得：${count}件（表示中口コミ）`} />
 
-              <Separator />
-
-              {/* 星内訳 */}
-              <div className="space-y-3">
-                <div className="text-sm font-medium">星の内訳（直感表示）</div>
-                <div className="space-y-2">
-                  <StarBar label="5★" value={b["5"] ?? 0} total={count} />
-                  <StarBar label="4★" value={b["4"] ?? 0} total={count} />
-                  <StarBar label="3★" value={b["3"] ?? 0} total={count} />
-                  <StarBar label="2★" value={b["2"] ?? 0} total={count} />
-                  <StarBar label="1★" value={b["1"] ?? 0} total={count} />
-                  {(b["unknown"] ?? 0) > 0 && <StarBar label="不明" value={b["unknown"] ?? 0} total={count} />}
+              {/* D) 取得範囲の注記 */}
+              <div className="rounded-xl border bg-muted/30 p-3 text-xs text-muted-foreground leading-5">
+                <div className="font-medium text-foreground/80">取得範囲について</div>
+                <div>
+                  この結果は <b>拡張機能がスクロールで取得できた「表示中の口コミ」</b>を対象にしています（総口コミ数の全件取得は保証できません）。
+                </div>
+                <div className="mt-1">
+                  星情報あり：{knownStars}件（{knownRate}%） / 星不明：{unknownStars}件（{unknownRate}%）
                 </div>
               </div>
 
               <Separator />
 
-              {/* ✅ 代表口コミ：星別（5→4→3→2→1）、各2件を“2行”表示 */}
+              {/* B) 星内訳：積層バー +（必要なら）詳細行 */}
+              <div className="space-y-3">
+                <div className="text-sm font-medium">星の内訳（直感表示）</div>
+                <RatingStackBar total={count} b={b} />
+
+                {/* 既存の棒行も残す（好みで消してOK） */}
+                <div className="pt-2 space-y-2">
+                  <StarBarRow label="5★" value={b["5"] ?? 0} total={count} />
+                  <StarBarRow label="4★" value={b["4"] ?? 0} total={count} />
+                  <StarBarRow label="3★" value={b["3"] ?? 0} total={count} />
+                  <StarBarRow label="2★" value={b["2"] ?? 0} total={count} />
+                  <StarBarRow label="1★" value={b["1"] ?? 0} total={count} />
+                  {(b["unknown"] ?? 0) > 0 && <StarBarRow label="不明" value={b["unknown"] ?? 0} total={count} />}
+                </div>
+              </div>
+
+              <Separator />
+
+              {/* A) 代表口コミ：最初は 5★ と 1★ だけ見せる */}
               <div className="space-y-4">
-                <div className="text-sm font-medium">代表口コミ（星別・最大2件ずつ）</div>
+                <div className="text-sm font-medium">代表口コミ（抜粋）</div>
 
-                {(["5", "4", "3", "2", "1"] as const).map((k) => {
-                  const arr = samplesByStar[k] ?? [];
-                  const title =
-                    k === "5" ? "5★（高評価）" : k === "1" ? "1★（低評価）" : `${k}★`;
-
-                  return (
-                    <div key={k} className="space-y-2">
-                      <div className="text-xs text-muted-foreground">{title}</div>
-
-                      {arr.length ? (
-                        // 「2行で表示」＝縦に2枚
-                        <div className="space-y-3">
-                          {arr.slice(0, 2).map((r, i) => (
-                            <SampleCard key={`${k}-${i}`} r={r} />
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="text-sm text-muted-foreground">
-                          該当する口コミがありません（または星が取得できませんでした）。
-                        </div>
-                      )}
-
-                      <Separator />
+                <div className="space-y-3">
+                  <div className="text-xs text-muted-foreground">5★（最大2件）</div>
+                  {samplesByStar["5"]?.length ? (
+                    <div className="space-y-3">
+                      {samplesByStar["5"].slice(0, 2).map((r, i) => (
+                        <SampleCard key={`5-${i}`} r={r} defaultCollapsed={true} maxChars={160} />
+                      ))}
                     </div>
-                  );
-                })}
+                  ) : (
+                    <div className="text-sm text-muted-foreground">5★の口コミが見つかりませんでした（または星が取得できませんでした）。</div>
+                  )}
+                </div>
+
+                <div className="space-y-3">
+                  <div className="text-xs text-muted-foreground">1★（最大2件）</div>
+                  {samplesByStar["1"]?.length ? (
+                    <div className="space-y-3">
+                      {samplesByStar["1"].slice(0, 2).map((r, i) => (
+                        <SampleCard key={`1-${i}`} r={r} defaultCollapsed={true} maxChars={160} />
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-sm text-muted-foreground">1★の口コミが見つかりませんでした（または星が取得できませんでした）。</div>
+                  )}
+                </div>
+
+                {/* A) 4/3/2は折りたたみ（各1件） */}
+                <Accordion type="single" collapsible className="w-full">
+                  <AccordionItem value="more-stars">
+                    <AccordionTrigger>4★ / 3★ / 2★ も確認する（各1件）</AccordionTrigger>
+                    <AccordionContent className="pt-3">
+                      <div className="space-y-5">
+                        {(["4", "3", "2"] as const).map((k) => {
+                          const arr = samplesByStar[k] ?? [];
+                          return (
+                            <div key={k} className="space-y-2">
+                              <div className="text-xs text-muted-foreground">{k}★（最大1件）</div>
+                              {arr.length ? (
+                                <SampleCard r={arr[0]} defaultCollapsed={true} maxChars={160} />
+                              ) : (
+                                <div className="text-sm text-muted-foreground">
+                                  {k}★の口コミが見つかりませんでした（または星が取得できませんでした）。
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </AccordionContent>
+                  </AccordionItem>
+                </Accordion>
 
                 <div className="text-xs text-muted-foreground">
                   ※上記はテキストからの抜粋です。事実認定ではありません。
