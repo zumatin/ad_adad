@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import Link from "next/link";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -32,13 +33,8 @@ function verdictVariant(v: string): "default" | "secondary" | "destructive" {
 }
 
 /* ==============================
-   A) D) B) UI用ヘルパー
+   B) 積層バー
 ============================== */
-
-function clamp(n: number, min: number, max: number) {
-  return Math.max(min, Math.min(max, n));
-}
-
 function StarBarRow({ label, value, total }: { label: string; value: number; total: number }) {
   const pct = total ? Math.round((value / total) * 100) : 0;
   return (
@@ -52,15 +48,7 @@ function StarBarRow({ label, value, total }: { label: string; value: number; tot
   );
 }
 
-/** B) 積層バー（星内訳の直感表示） */
-function RatingStackBar({
-  total,
-  b,
-}: {
-  total: number;
-  b: Record<string, number>;
-}) {
-  // b: {"1":..,"2":..,"3":..,"4":..,"5":..,"unknown":..}
+function RatingStackBar({ total, b }: { total: number; b: Record<string, number> }) {
   const safeTotal = Math.max(0, total);
   const segs = [
     { key: "5", label: "5★", className: "bg-emerald-500" },
@@ -101,9 +89,8 @@ function RatingStackBar({
 }
 
 /* ==============================
-   C) 代表口コミカード（短縮+全文）
+   C) 口コミカード（短縮＋全文）
 ============================== */
-
 function toneFromStars(stars: number | null): "high" | "mid" | "low" {
   if (stars === 5 || stars === 4) return "high";
   if (stars === 1 || stars === 2) return "low";
@@ -166,8 +153,6 @@ function SampleCard({
 /* ==============================
    入力テキストを星別に抽出（サーバ改造不要）
 ============================== */
-
-// 例: 【5つ星】(2か月前) 〜 のような先頭から星を拾う（あなたのroute.ts準拠）
 function parseStars(line: string): number | null {
   const m1 = line.match(/【\s*([1-5])\s*つ星\s*】/);
   if (m1) return Number(m1[1]);
@@ -222,7 +207,7 @@ function pickSamplesByStarFromText(raw: string) {
     const k = String(r.stars) as keyof typeof by;
     if (!by[k]) continue;
 
-    const limit = (k === "5" || k === "1") ? 2 : 1; // ★ 5/1=2件、4/3/2=1件
+    const limit = (k === "5" || k === "1") ? 2 : 1; // 5/1は2件、4/3/2は1件
     if (by[k].length < limit) by[k].push(r);
   }
   return by;
@@ -235,13 +220,16 @@ export default function CheckPage() {
   const [result, setResult] = useState<Result | null>(null);
   const [loading, setLoading] = useState(false);
 
+  // スマホ導線：URLメモ欄（自動取得しない）
+  const [mapUrl, setMapUrl] = useState("");
+
+  // クリップボード貼り付けの状態
+  const [clipMsg, setClipMsg] = useState<string>("");
+
   const resultRef = useRef<HTMLDivElement | null>(null);
 
-  // token方式（/api/pushで保存→/check?t=...で引く）
   const token = useMemo(() => sp.get("t") ?? "", [sp]);
   const autorun = useMemo(() => sp.get("autorun") === "1", [sp]);
-
-  // 互換：旧 r= 方式
   const legacyR = useMemo(() => sp.get("r") ?? "", [sp]);
 
   async function runCheck(input: string) {
@@ -265,7 +253,7 @@ export default function CheckPage() {
     }
   }
 
-  // token → /api/push から本文を取得して自動解析
+  // token → /api/push から本文取得
   useEffect(() => {
     if (!token) return;
 
@@ -286,7 +274,7 @@ export default function CheckPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, autorun]);
 
-  // 互換：r= があるとき（token優先）
+  // 互換：r=（token優先）
   useEffect(() => {
     if (!legacyR || token) return;
     try {
@@ -302,14 +290,31 @@ export default function CheckPage() {
   const count = (result?.metrics?.["口コミ件数"] as number) ?? 0;
   const b = result?.stars_breakdown ?? ({ 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, unknown: 0 } as any);
 
-  // A/C：代表口コミはUI側で入力から抽出（サーバ改造不要）
   const samplesByStar = useMemo(() => pickSamplesByStarFromText(text), [text]);
 
-  // D：取得範囲の注記（拡張がスクロールで読めた分＝表示中口コミ）
   const knownStars = (b["1"] ?? 0) + (b["2"] ?? 0) + (b["3"] ?? 0) + (b["4"] ?? 0) + (b["5"] ?? 0);
   const unknownStars = b["unknown"] ?? 0;
   const knownRate = count ? Math.round((knownStars / count) * 100) : 0;
   const unknownRate = count ? Math.round((unknownStars / count) * 100) : 0;
+
+  async function pasteFromClipboard() {
+    setClipMsg("");
+    try {
+      if (!navigator?.clipboard?.readText) {
+        setClipMsg("この端末では自動貼り付けに対応していません。手動で貼り付けてください。");
+        return;
+      }
+      const t = await navigator.clipboard.readText();
+      if (!t || !t.trim()) {
+        setClipMsg("クリップボードが空でした。先に口コミをコピーしてください。");
+        return;
+      }
+      setText(t);
+      setClipMsg("貼り付けました。必要ならそのまま「チェックする」を押してください。");
+    } catch {
+      setClipMsg("貼り付けに失敗しました（権限が必要な場合があります）。手動で貼り付けてください。");
+    }
+  }
 
   return (
     <main className="mx-auto max-w-3xl p-6 space-y-6">
@@ -319,6 +324,46 @@ export default function CheckPage() {
           ※ 口コミテキストの傾向を示す参考情報です。事実認定や店舗評価は行いません。
         </p>
       </header>
+
+      {/* ✅ スマホ導線（/checkに設置。詳細は/howtoへ） */}
+      <Card>
+        <CardHeader className="space-y-1">
+          <CardTitle className="flex items-center justify-between">
+            <span>スマホから使う（おすすめ）</span>
+            <Link href="/howto" className="text-sm underline text-muted-foreground hover:text-foreground">
+              使い方を見る
+            </Link>
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3 text-sm">
+          <div className="text-muted-foreground leading-6">
+            Googleマップの口コミは <b>自動収集しません</b>。口コミ文をコピーして貼り付けてください（安全な運用のため）。
+          </div>
+
+          <div className="space-y-2">
+            <div className="text-xs text-muted-foreground">GoogleマップURL（メモ用・自動取得はしません）</div>
+            <input
+              value={mapUrl}
+              onChange={(e) => setMapUrl(e.target.value)}
+              placeholder="例）https://maps.app.goo.gl/..."
+              className="w-full rounded-md border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+            />
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" onClick={pasteFromClipboard}>
+              クリップボードから貼り付け
+            </Button>
+            <Link href="/howto">
+              <Button type="button" variant="outline">
+                コピー方法（iPhone/Android）
+              </Button>
+            </Link>
+          </div>
+
+          {clipMsg && <div className="text-xs text-muted-foreground">{clipMsg}</div>}
+        </CardContent>
+      </Card>
 
       <div ref={resultRef} />
 
@@ -347,12 +392,12 @@ export default function CheckPage() {
 
               <Separator />
 
-              {/* B) 星内訳：積層バー +（必要なら）詳細行 */}
+              {/* B) 星内訳：積層バー */}
               <div className="space-y-3">
                 <div className="text-sm font-medium">星の内訳（直感表示）</div>
                 <RatingStackBar total={count} b={b} />
 
-                {/* 既存の棒行も残す（好みで消してOK） */}
+                {/* 既存の詳細行（好みで消してOK） */}
                 <div className="pt-2 space-y-2">
                   <StarBarRow label="5★" value={b["5"] ?? 0} total={count} />
                   <StarBarRow label="4★" value={b["4"] ?? 0} total={count} />
@@ -365,7 +410,7 @@ export default function CheckPage() {
 
               <Separator />
 
-              {/* A) 代表口コミ：最初は 5★ と 1★ だけ見せる */}
+              {/* A) 代表口コミ：最初は 5★ と 1★ だけ */}
               <div className="space-y-4">
                 <div className="text-sm font-medium">代表口コミ（抜粋）</div>
 
@@ -465,6 +510,7 @@ export default function CheckPage() {
                     onClick={() => {
                       setText("");
                       setResult(null);
+                      setClipMsg("");
                     }}
                   >
                     クリア
