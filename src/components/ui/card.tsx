@@ -7,10 +7,19 @@ function Card({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="card"
       className={cn(
-        // Glassy + shaded card (used across the app)
-        "relative overflow-hidden bg-card/70 text-card-foreground flex flex-col gap-6 rounded-2xl border border-border/60 py-6 shadow-[0_10px_30px_-14px_rgba(0,0,0,0.22)] transition-shadow duration-200 hover:shadow-[0_16px_45px_-18px_rgba(0,0,0,0.30)] dark:shadow-[0_12px_38px_-18px_rgba(0,0,0,0.65)] supports-[backdrop-filter]:bg-card/60 backdrop-blur",
-        // subtle highlight (gives depth without looking noisy)
-        "before:pointer-events-none before:absolute before:inset-0 before:bg-gradient-to-br before:from-white/45 before:via-white/8 before:to-transparent dark:before:from-white/12 dark:before:via-white/0 dark:before:to-transparent",
+        // ✅ More "premium" and visibly different:
+        // - stronger shadow
+        // - subtle ring for crisp edge
+        // - slightly more blur and highlight
+        "relative overflow-hidden bg-card/78 text-card-foreground flex flex-col gap-6 rounded-3xl border border-border/70 py-6",
+        "shadow-[0_18px_55px_-28px_rgba(0,0,0,0.38)] hover:shadow-[0_28px_85px_-45px_rgba(0,0,0,0.48)] transition-shadow duration-200",
+        "ring-1 ring-black/5 dark:ring-white/10",
+        "supports-[backdrop-filter]:bg-card/62 backdrop-blur-xl",
+        // subtle highlight layer (depth)
+        "before:pointer-events-none before:absolute before:inset-0 before:bg-gradient-to-br before:from-white/60 before:via-white/10 before:to-transparent",
+        "dark:before:from-white/14 dark:before:via-white/0 dark:before:to-transparent",
+        // subtle inner vignette (adds contrast without looking noisy)
+        "after:pointer-events-none after:absolute after:inset-0 after:shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] dark:after:shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]",
         className
       )}
       {...props}
@@ -35,7 +44,7 @@ function CardTitle({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="card-title"
-      className={cn("leading-none font-semibold", className)}
+      className={cn("leading-none font-semibold tracking-tight", className)}
       {...props}
     />
   )

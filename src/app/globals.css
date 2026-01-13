@@ -48,13 +48,15 @@
 
 :root {
   --radius: 0.625rem;
-  --background: oklch(1 0 0);
+
+  /* ✅ 背景を「白」→「薄い青グレー」に寄せて、カードが浮くようにする */
+  --background: oklch(0.975 0.012 255);
   --foreground: oklch(0.13 0.028 261.692);
 
-  /* page background accents (soft colors) */
-  --bg-accent-1: oklch(0.97 0.03 260);
-  --bg-accent-2: oklch(0.97 0.035 150);
-  --bg-accent-3: oklch(0.98 0.02 320);
+  /* ✅ 背景の淡い色を“見える”強さに（ここが効く） */
+  --bg-accent-1: oklch(0.92 0.06 255); /* blue */
+  --bg-accent-2: oklch(0.93 0.06 150); /* green */
+  --bg-accent-3: oklch(0.93 0.05 320); /* purple */
 
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.13 0.028 261.692);
@@ -69,8 +71,8 @@
   --accent: oklch(0.967 0.003 264.542);
   --accent-foreground: oklch(0.21 0.034 264.665);
   --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.928 0.006 264.531);
-  --input: oklch(0.928 0.006 264.531);
+  --border: oklch(0.92 0.01 255);
+  --input: oklch(0.92 0.01 255);
   --ring: oklch(0.707 0.022 261.325);
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
@@ -83,7 +85,7 @@
   --sidebar-primary-foreground: oklch(0.985 0.002 247.839);
   --sidebar-accent: oklch(0.967 0.003 264.542);
   --sidebar-accent-foreground: oklch(0.21 0.034 264.665);
-  --sidebar-border: oklch(0.928 0.006 264.531);
+  --sidebar-border: oklch(0.92 0.01 255);
   --sidebar-ring: oklch(0.707 0.022 261.325);
 }
 
@@ -91,10 +93,9 @@
   --background: oklch(0.13 0.028 261.692);
   --foreground: oklch(0.985 0.002 247.839);
 
-  /* page background accents (soft colors) */
-  --bg-accent-1: oklch(0.35 0.08 264.376);
-  --bg-accent-2: oklch(0.42 0.09 162.48);
-  --bg-accent-3: oklch(0.45 0.11 303.9);
+  --bg-accent-1: oklch(0.35 0.10 264.376);
+  --bg-accent-2: oklch(0.40 0.10 162.48);
+  --bg-accent-3: oklch(0.42 0.11 303.9);
 
   --card: oklch(0.21 0.034 264.665);
   --card-foreground: oklch(0.985 0.002 247.839);
@@ -109,8 +110,8 @@
   --accent: oklch(0.278 0.033 256.848);
   --accent-foreground: oklch(0.985 0.002 247.839);
   --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
+  --border: oklch(1 0 0 / 12%);
+  --input: oklch(1 0 0 / 18%);
   --ring: oklch(0.551 0.027 264.364);
   --chart-1: oklch(0.488 0.243 264.376);
   --chart-2: oklch(0.696 0.17 162.48);
@@ -123,7 +124,7 @@
   --sidebar-primary-foreground: oklch(0.985 0.002 247.839);
   --sidebar-accent: oklch(0.278 0.033 256.848);
   --sidebar-accent-foreground: oklch(0.985 0.002 247.839);
-  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-border: oklch(1 0 0 / 12%);
   --sidebar-ring: oklch(0.551 0.027 264.364);
 }
 
@@ -131,20 +132,21 @@
   * {
     @apply border-border outline-ring/50;
   }
+
   body {
     @apply min-h-screen bg-background text-foreground;
 
-    /* subtle, modern background shading */
+    /* ✅ “見える”背景：薄い色がちゃんと出るバランスに */
     background-image:
-      radial-gradient(1100px circle at 0% 0%, color-mix(in oklch, var(--bg-accent-1) 65%, transparent), transparent 55%),
-      radial-gradient(900px circle at 100% 10%, color-mix(in oklch, var(--bg-accent-2) 55%, transparent), transparent 60%),
-      radial-gradient(1000px circle at 30% 110%, color-mix(in oklch, var(--bg-accent-3) 45%, transparent), transparent 60%),
-      linear-gradient(to bottom, var(--background), color-mix(in oklch, var(--background) 92%, var(--bg-accent-1) 8%));
+      radial-gradient(1200px circle at 0% -10%, color-mix(in oklch, var(--bg-accent-1) 55%, transparent), transparent 58%),
+      radial-gradient(1100px circle at 110% 0%, color-mix(in oklch, var(--bg-accent-2) 45%, transparent), transparent 62%),
+      radial-gradient(1200px circle at 40% 120%, color-mix(in oklch, var(--bg-accent-3) 38%, transparent), transparent 64%),
+      linear-gradient(to bottom, var(--background), color-mix(in oklch, var(--background) 88%, var(--bg-accent-1) 12%));
     background-attachment: fixed;
   }
 }
 
 /* nicer text selection */
 ::selection {
-  background: color-mix(in oklch, var(--primary) 20%, transparent);
+  background: color-mix(in oklch, var(--primary) 22%, transparent);
 }
