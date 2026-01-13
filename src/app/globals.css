@@ -3,133 +3,186 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* shadcn token bridge (Tailwind v4向け) */
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-destructive: var(--destructive);
-  --color-border: var(--border);
-  --color-input: var(--input);
+
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+
   --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+
+  --color-destructive: var(--destructive);
+
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
   --radius-2xl: calc(var(--radius) + 8px);
+  --radius-3xl: calc(var(--radius) + 12px);
+  --radius-4xl: calc(var(--radius) + 16px);
 }
 
-/* ===== Theme tokens ===== */
 :root {
-  --radius: 0.75rem;
+  --radius: 0.625rem;
 
-  /* ✅ 背景：分かるレベルで薄グレー寄り */
-  --background: oklch(0.965 0.006 255); /* light gray-blue */
+  /* ===== Base ===== */
+  --background: oklch(0.955 0.012 255);
   --foreground: oklch(0.13 0.028 261.692);
 
-  /* ✅ 背景のにじみ（うっすら色味） */
-  --bg-accent-1: oklch(0.90 0.05 255); /* blue */
-  --bg-accent-2: oklch(0.91 0.05 150); /* green */
-  --bg-accent-3: oklch(0.92 0.04 320); /* purple */
+  /* ===== Brand (Trust Blue) ===== */
+  --primary: oklch(0.55 0.16 255);
+  --primary-foreground: oklch(0.985 0 0);
 
+  /* ===== Background accents (same hue family) ===== */
+  --bg-accent-1: oklch(0.90 0.08 255);
+  --bg-accent-2: oklch(0.92 0.05 230);
+  --bg-accent-3: oklch(0.94 0.04 270);
+
+  /* ===== Surfaces ===== */
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.13 0.028 261.692);
-
+  --card-foreground: var(--foreground);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.13 0.028 261.692);
+  --popover-foreground: var(--foreground);
 
-  --primary: oklch(0.21 0.034 264.665);
-  --primary-foreground: oklch(0.985 0.002 247.839);
-
-  --secondary: oklch(0.967 0.003 264.542);
+  --secondary: oklch(0.97 0.01 255);
   --secondary-foreground: oklch(0.21 0.034 264.665);
 
-  --muted: oklch(0.967 0.003 264.542);
-  --muted-foreground: oklch(0.551 0.027 264.364);
+  --muted: oklch(0.97 0.01 255);
+  --muted-foreground: oklch(0.55 0.03 262);
 
-  --accent: oklch(0.967 0.003 264.542);
+  --accent: oklch(0.97 0.01 255);
   --accent-foreground: oklch(0.21 0.034 264.665);
 
   --destructive: oklch(0.577 0.245 27.325);
 
-  /* 境界線：少しだけ見える */
-  --border: oklch(0.90 0.01 255);
-  --input: oklch(0.90 0.01 255);
-  --ring: oklch(0.707 0.022 261.325);
+  /* ===== Borders / Inputs (slightly bluish) ===== */
+  --border: oklch(0.90 0.02 255);
+  --input:  oklch(0.90 0.02 255);
+  --ring: oklch(0.70 0.05 255);
+
+  /* charts (keep) */
+  --chart-1: oklch(0.646 0.222 41.116);
+  --chart-2: oklch(0.6 0.118 184.704);
+  --chart-3: oklch(0.398 0.07 227.392);
+  --chart-4: oklch(0.828 0.189 84.429);
+  --chart-5: oklch(0.769 0.188 70.08);
+
+  /* sidebar */
+  --sidebar: oklch(0.985 0.002 247.839);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--accent-foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
 }
 
 .dark {
   --background: oklch(0.13 0.028 261.692);
   --foreground: oklch(0.985 0.002 247.839);
 
+  --primary: oklch(0.70 0.16 255);
+  --primary-foreground: oklch(0.16 0.02 255);
+
   --bg-accent-1: oklch(0.35 0.10 264.376);
   --bg-accent-2: oklch(0.40 0.10 162.48);
   --bg-accent-3: oklch(0.42 0.11 303.9);
 
   --card: oklch(0.21 0.034 264.665);
-  --card-foreground: oklch(0.985 0.002 247.839);
-
+  --card-foreground: var(--foreground);
   --popover: oklch(0.21 0.034 264.665);
-  --popover-foreground: oklch(0.985 0.002 247.839);
-
-  --primary: oklch(0.928 0.006 264.531);
-  --primary-foreground: oklch(0.21 0.034 264.665);
+  --popover-foreground: var(--foreground);
 
   --secondary: oklch(0.278 0.033 256.848);
-  --secondary-foreground: oklch(0.985 0.002 247.839);
+  --secondary-foreground: var(--foreground);
 
   --muted: oklch(0.278 0.033 256.848);
-  --muted-foreground: oklch(0.707 0.022 261.325);
+  --muted-foreground: oklch(0.75 0.03 255);
 
   --accent: oklch(0.278 0.033 256.848);
-  --accent-foreground: oklch(0.985 0.002 247.839);
+  --accent-foreground: var(--foreground);
 
   --destructive: oklch(0.704 0.191 22.216);
 
   --border: oklch(1 0 0 / 12%);
   --input: oklch(1 0 0 / 18%);
-  --ring: oklch(0.551 0.027 264.364);
+  --ring: oklch(0.60 0.05 255);
+
+  --sidebar: oklch(0.21 0.034 264.665);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--accent-foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
 }
 
-/* ===== Base layer ===== */
 @layer base {
   * {
     @apply border-border outline-ring/50;
   }
 
-  html,
-  body {
-    height: 100%;
-  }
-
   body {
     @apply min-h-screen bg-background text-foreground;
 
-    /* ✅ ここで「変化が分かる」背景に固定 */
+    /* ✅ “変わった感”が出る背景（淡いのに見える） */
     background-image:
-      radial-gradient(1200px circle at 0% 0%, color-mix(in oklch, var(--bg-accent-1) 55%, transparent), transparent 60%),
-      radial-gradient(1000px circle at 100% 10%, color-mix(in oklch, var(--bg-accent-2) 45%, transparent), transparent 60%),
-      radial-gradient(1100px circle at 35% 115%, color-mix(in oklch, var(--bg-accent-3) 35%, transparent), transparent 62%),
-      linear-gradient(to bottom, var(--background), color-mix(in oklch, var(--background) 92%, var(--bg-accent-1) 8%));
-    background-attachment: fixed;
+      radial-gradient(1200px circle at 10% -10%,
+        color-mix(in oklch, var(--bg-accent-1) 78%, transparent),
+        transparent 60%),
+      radial-gradient(1100px circle at 110% 5%,
+        color-mix(in oklch, var(--bg-accent-2) 70%, transparent),
+        transparent 62%),
+      radial-gradient(1200px circle at 35% 120%,
+        color-mix(in oklch, var(--bg-accent-3) 62%, transparent),
+        transparent 66%),
+      linear-gradient(to bottom,
+        color-mix(in oklch, var(--background) 96%, white 4%),
+        color-mix(in oklch, var(--background) 86%, var(--bg-accent-1) 14%));
 
-   
-    
+    background-attachment: fixed;
   }
 }
 
-/* selection */
+/* nicer text selection */
 ::selection {
   background: color-mix(in oklch, var(--primary) 22%, transparent);
 }

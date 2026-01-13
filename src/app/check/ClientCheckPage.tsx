@@ -59,7 +59,9 @@ function SampleCard({ r, tone }: { r: Review; tone: "high" | "mid" | "low" }) {
   return (
     <div className={`rounded-xl border ${style} p-4 space-y-2`}>
       <div className="flex items-center justify-between">
-        <div className={`text-xs px-2 py-1 rounded-full border ${badge}`}>{r.stars ? `${r.stars}★` : "★不明"}</div>
+        <div className={`text-xs px-2 py-1 rounded-full border ${badge}`}>
+          {r.stars ? `${r.stars}★` : "★不明"}
+        </div>
       </div>
       <div className="text-sm leading-6 whitespace-pre-wrap break-words">{r.text}</div>
     </div>
@@ -83,7 +85,7 @@ function isProbablyGoogleMapsUrl(s: string) {
 export default function ClientCheckPage() {
   const sp = useSearchParams();
 
-  const [mode, setMode] = useState<"url" | "text">("text"); // ✅ B路線：基本はテキスト
+  const [mode, setMode] = useState<"url" | "text">("text");
   const [placeUrl, setPlaceUrl] = useState("");
   const [text, setText] = useState("");
 
@@ -91,7 +93,6 @@ export default function ClientCheckPage() {
   const [loading, setLoading] = useState(false);
   const [autoError, setAutoError] = useState("");
 
-  // ✅ 拡張（token）で来た時は「入力欄を畳む」= ナンセンス対策
   const [showInput, setShowInput] = useState(true);
 
   const resultRef = useRef<HTMLDivElement | null>(null);
@@ -120,7 +121,6 @@ export default function ClientCheckPage() {
       setResult(json);
       setTimeout(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
 
-      // ✅ 解析できたら入力欄を自動で畳む（拡張の時だけ）
       if (cameFromExtension) setShowInput(false);
     } catch (e: unknown) {
       console.error(e);
@@ -187,12 +187,14 @@ export default function ClientCheckPage() {
     <main className="mx-auto max-w-3xl p-6 space-y-6">
       <header className="space-y-1">
         <h1 className="text-3xl font-bold tracking-tight">口コミ健全度チェック</h1>
-        <p className="text-muted-foreground">※ 口コミテキストの傾向を示す参考情報です。事実認定や店舗評価は行いません。</p>
+        <p className="text-muted-foreground">
+          ※ 口コミテキストの傾向を示す参考情報です。事実認定や店舗評価は行いません。
+        </p>
       </header>
 
       <div ref={resultRef} />
 
-      {/* B路線の説明（固定表示） */}
+      {/* 使い方 */}
       <Card>
         <CardHeader>
           <CardTitle>使い方（PC / スマホ）</CardTitle>
@@ -220,7 +222,9 @@ export default function ClientCheckPage() {
           </CardHeader>
           <CardContent className="text-sm text-red-700 space-y-2">
             <div>{autoError}</div>
-            <div className="text-xs text-red-700/80">/api/push(復元) or /api/check(解析) のどちらかが失敗しています。</div>
+            <div className="text-xs text-red-700/80">
+              /api/push(復元) or /api/check(解析) のどちらかが失敗しています。
+            </div>
           </CardContent>
         </Card>
       )}
@@ -247,7 +251,9 @@ export default function ClientCheckPage() {
 
             {mode === "url" ? (
               <div className="space-y-3">
-                <div className="text-sm text-muted-foreground">共有URLを貼って「マップを開く」→口コミをコピーして戻ってきてください。</div>
+                <div className="text-sm text-muted-foreground">
+                  共有URLを貼って「マップを開く」→口コミをコピーして戻ってきてください。
+                </div>
 
                 <Textarea
                   placeholder="例）https://maps.app.goo.gl/....  または  https://www.google.com/maps/place/..."
@@ -312,89 +318,134 @@ export default function ClientCheckPage() {
         )}
       </Card>
 
-      {/* 結果 */}
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between">
-          <CardTitle>結果</CardTitle>
-          {result?.verdict && <Badge variant={verdictVariant(result.verdict)}>{result.verdict}</Badge>}
-        </CardHeader>
+      {/* ✅ 結果：スコア主役UI */}
+      <div>
+        {result ? (
+          <>
+            <Card className="relative overflow-hidden">
+              <div className="pointer-events-none absolute -top-24 -right-24 h-72 w-72 rounded-full bg-primary/15 blur-3xl" />
 
-        <CardContent className="space-y-5">
-          {result ? (
-            <>
-              <RadialProgress value={result.score} label="健全度スコア" subLabel={`取得：${count}件（入力テキスト）`} />
-
-              <Separator />
-
-              <div className="space-y-3">
-                <div className="text-sm font-medium">星の内訳</div>
-                <div className="space-y-2">
-                  <StarBar label="5★" value={b["5"] ?? 0} total={count} />
-                  <StarBar label="4★" value={b["4"] ?? 0} total={count} />
-                  <StarBar label="3★" value={b["3"] ?? 0} total={count} />
-                  <StarBar label="2★" value={b["2"] ?? 0} total={count} />
-                  <StarBar label="1★" value={b["1"] ?? 0} total={count} />
-                  {(b["unknown"] ?? 0) > 0 && <StarBar label="不明" value={b["unknown"] ?? 0} total={count} />}
+              <CardHeader className="flex flex-row items-start justify-between gap-4">
+                <div className="space-y-1">
+                  <CardTitle>健全度スコア</CardTitle>
+                  <div className="text-sm text-muted-foreground">取得：{count}件（入力テキスト）</div>
                 </div>
+                {result.verdict && <Badge variant={verdictVariant(result.verdict)}>{result.verdict}</Badge>}
+              </CardHeader>
 
-                {(b["unknown"] ?? 0) === count && (
-                  <div className="text-xs text-muted-foreground">
-                    ※貼り付けテキストに★情報が含まれていないため、星内訳は「不明」扱いです（解析自体はOK）。
-                  </div>
-                )}
-              </div>
-
-              <Separator />
-
-              <div className="space-y-3">
-                <div className="text-sm font-medium">代表口コミ（抜粋）</div>
-
-                <div className="space-y-2">
-                  <div className="text-xs text-muted-foreground">5★（2件）</div>
-                  <div className="grid gap-3">
-                    {s5.map((r, i) => (
-                      <SampleCard key={`5-${i}`} r={r} tone="high" />
-                    ))}
-                    {s5.length === 0 && <div className="text-sm text-muted-foreground">5★が見つかりませんでした。</div>}
+              <CardContent className="flex flex-col md:flex-row items-center md:items-start gap-6">
+                {/* 主役リング */}
+                <div className="w-full md:w-[260px] flex justify-center">
+                  <div className="rounded-2xl border bg-background/40 supports-[backdrop-filter]:bg-background/30 backdrop-blur px-6 py-5 shadow-[0_16px_40px_-28px_rgba(37,99,235,0.55)]">
+                    <RadialProgress value={result.score} label="スコア" subLabel=" / 100" />
                   </div>
                 </div>
 
-                <div className="space-y-2">
-                  <div className="text-xs text-muted-foreground">4★ / 3★ / 2★（各1件）</div>
-                  <div className="grid gap-3">
-                    {s4.map((r, i) => (
-                      <SampleCard key={`4-${i}`} r={r} tone="mid" />
-                    ))}
-                    {s3.map((r, i) => (
-                      <SampleCard key={`3-${i}`} r={r} tone="mid" />
-                    ))}
-                    {s2.map((r, i) => (
-                      <SampleCard key={`2-${i}`} r={r} tone="mid" />
-                    ))}
-                    {s4.length + s3.length + s2.length === 0 && (
-                      <div className="text-sm text-muted-foreground">2〜4★が見つかりませんでした。</div>
-                    )}
+                {/* 右側：短い説明 */}
+                <div className="flex-1 space-y-2">
+                  <div className="text-sm text-muted-foreground">
+                    ※このスコアは「口コミ本文の傾向」を数値化した参考情報です。確定判断ではありません。
+                  </div>
+
+                  <div className="grid gap-2 text-sm">
+                    <div className="rounded-xl border bg-card/60 p-3">
+                      <div className="font-medium">見ているポイント</div>
+                      <div className="text-muted-foreground">短文率 / 類似表現 / 感情語の偏り など</div>
+                    </div>
+                    <div className="rounded-xl border bg-card/60 p-3">
+                      <div className="font-medium">使い方のコツ</div>
+                      <div className="text-muted-foreground">低いほど「慎重に読む」目安。高くても鵜呑みはNG。</div>
+                    </div>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="mt-6">
+              <CardHeader>
+                <CardTitle>詳細</CardTitle>
+              </CardHeader>
+
+              <CardContent className="space-y-5">
+                <Separator />
+
+                <div className="space-y-3">
+                  <div className="text-sm font-medium">星の内訳</div>
+                  <div className="space-y-2">
+                    <StarBar label="5★" value={b["5"] ?? 0} total={count} />
+                    <StarBar label="4★" value={b["4"] ?? 0} total={count} />
+                    <StarBar label="3★" value={b["3"] ?? 0} total={count} />
+                    <StarBar label="2★" value={b["2"] ?? 0} total={count} />
+                    <StarBar label="1★" value={b["1"] ?? 0} total={count} />
+                    {(b["unknown"] ?? 0) > 0 && <StarBar label="不明" value={b["unknown"] ?? 0} total={count} />}
+                  </div>
+
+                  {(b["unknown"] ?? 0) === count && (
+                    <div className="text-xs text-muted-foreground">
+                      ※貼り付けテキストに★情報が含まれていないため、星内訳は「不明」扱いです（解析自体はOK）。
+                    </div>
+                  )}
+                </div>
+
+                <Separator />
+
+                <div className="space-y-3">
+                  <div className="text-sm font-medium">代表口コミ（抜粋）</div>
+
+                  <div className="space-y-2">
+                    <div className="text-xs text-muted-foreground">5★（2件）</div>
+                    <div className="grid gap-3">
+                      {s5.map((r, i) => (
+                        <SampleCard key={`5-${i}`} r={r} tone="high" />
+                      ))}
+                      {s5.length === 0 && <div className="text-sm text-muted-foreground">5★が見つかりませんでした。</div>}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="text-xs text-muted-foreground">4★ / 3★ / 2★（各1件）</div>
+                    <div className="grid gap-3">
+                      {s4.map((r, i) => (
+                        <SampleCard key={`4-${i}`} r={r} tone="mid" />
+                      ))}
+                      {s3.map((r, i) => (
+                        <SampleCard key={`3-${i}`} r={r} tone="mid" />
+                      ))}
+                      {s2.map((r, i) => (
+                        <SampleCard key={`2-${i}`} r={r} tone="mid" />
+                      ))}
+                      {s4.length + s3.length + s2.length === 0 && (
+                        <div className="text-sm text-muted-foreground">2〜4★が見つかりませんでした。</div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="text-xs text-muted-foreground">1★（2件）</div>
+                    <div className="grid gap-3">
+                      {s1.map((r, i) => (
+                        <SampleCard key={`1-${i}`} r={r} tone="low" />
+                      ))}
+                      {s1.length === 0 && <div className="text-sm text-muted-foreground">1★が見つかりませんでした。</div>}
+                    </div>
                   </div>
                 </div>
 
-                <div className="space-y-2">
-                  <div className="text-xs text-muted-foreground">1★（2件）</div>
-                  <div className="grid gap-3">
-                    {s1.map((r, i) => (
-                      <SampleCard key={`1-${i}`} r={r} tone="low" />
-                    ))}
-                    {s1.length === 0 && <div className="text-sm text-muted-foreground">1★が見つかりませんでした。</div>}
-                  </div>
-                </div>
-              </div>
-
-              <DebugAccordion result={result} />
-            </>
-          ) : (
-            <div className="text-sm text-muted-foreground">まだ解析結果はありません。入力して「解析する」を押してください。</div>
-          )}
-        </CardContent>
-      </Card>
+                <DebugAccordion result={result} />
+              </CardContent>
+            </Card>
+          </>
+        ) : (
+          <Card>
+            <CardHeader>
+              <CardTitle>結果</CardTitle>
+            </CardHeader>
+            <CardContent className="text-sm text-muted-foreground">
+              まだ解析結果はありません。入力して「解析する」を押してください。
+            </CardContent>
+          </Card>
+        )}
+      </div>
     </main>
   );
 }
