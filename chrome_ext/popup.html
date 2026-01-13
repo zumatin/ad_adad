@@ -5,23 +5,95 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>口コミチェック</title>
     <style>
-      body { font-family: system-ui; width: 360px; margin: 0; padding: 12px; }
-      h3 { margin: 0 0 6px; font-size: 16px; }
-      p { margin: 0 0 10px; color: #555; font-size: 12px; line-height: 1.5; }
-      button { width: 100%; padding: 10px 12px; font-size: 14px; cursor: pointer; border-radius: 10px; border: 1px solid #e5e7eb; background: #111; color: #fff; }
-      button:disabled { opacity: .6; cursor: not-allowed; }
-      .muted { color: #666; font-size: 12px; margin-top: 8px; }
-      .hint { border: 1px solid #eee; border-radius: 10px; padding: 10px; background: #fafafa; }
+      :root {
+        --bg: #ffffff;
+        --text: #111827;
+        --muted: #6b7280;
+        --border: #e5e7eb;
+
+        --primary: #111827;
+        --primaryText: #ffffff;
+
+        --infoBg: #eef2ff;
+        --infoText: #3730a3;
+        --warnBg: #fffbeb;
+        --warnText: #92400e;
+        --errBg: #fef2f2;
+        --errText: #991b1b;
+      }
+
+      body {
+        font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans JP", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+        width: 360px;
+        margin: 0;
+        padding: 12px;
+        background: var(--bg);
+        color: var(--text);
+      }
+
+      .header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 8px;
+      }
+
+      h3 { margin: 0; font-size: 16px; letter-spacing: .2px; }
+      .badge {
+        font-size: 11px;
+        padding: 3px 8px;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        color: var(--muted);
+        background: #f9fafb;
+      }
+
+      p { margin: 0 0 10px; color: var(--muted); font-size: 12px; line-height: 1.55; }
+
+      button {
+        width: 100%;
+        padding: 10px 12px;
+        font-size: 14px;
+        cursor: pointer;
+        border-radius: 12px;
+        border: 1px solid var(--border);
+        background: var(--primary);
+        color: var(--primaryText);
+        transition: transform .04s ease, opacity .12s ease;
+      }
+      button:active { transform: translateY(1px); }
+      button:disabled { opacity: .55; cursor: not-allowed; }
+
+      .status {
+        margin-top: 10px;
+        border-radius: 12px;
+        padding: 10px;
+        border: 1px solid var(--border);
+        background: #f9fafb;
+        font-size: 12px;
+        line-height: 1.55;
+        color: var(--muted);
+        white-space: pre-wrap;
+      }
+      .status[data-state="info"] { background: var(--infoBg); color: var(--infoText); border-color: #c7d2fe; }
+      .status[data-state="warn"] { background: var(--warnBg); color: var(--warnText); border-color: #fde68a; }
+      .status[data-state="error"]{ background: var(--errBg);  color: var(--errText);  border-color: #fecaca; }
+
+      .hint { border: 1px solid var(--border); border-radius: 12px; padding: 10px; background: #fafafa; }
+      .muted { color: var(--muted); font-size: 12px; margin-top: 8px; }
       code { font-size: 12px; }
     </style>
   </head>
   <body>
-    <h3>口コミチェック</h3>
+    <div class="header">
+      <h3>口コミチェック</h3>
+      <span class="badge">Beta</span>
+    </div>
     <p>Googleマップで店舗ページを開き、「口コミ」タブを表示してから実行してください。</p>
 
     <button id="btnOpen">サイトで解析（自動入力＆自動実行）</button>
 
-    <div id="status" class="muted"></div>
+    <div id="status" class="status" data-state="info"></div>
 
     <div class="hint" style="margin-top:10px;">
       <div class="muted">うまく取れないとき</div>

@@ -1,8 +1,20 @@
 ﻿const btnOpen = document.getElementById("btnOpen");
 const statusEl = document.getElementById("status");
-function setStatus(msg) {
-  if (statusEl) statusEl.textContent = msg || "";
+
+// =========================
+// ④ 少数口コミのときの扱い
+// =========================
+// 目安：これ未満だと評価がブレやすいので「参考程度」と明示する
+const MIN_REVIEWS_FOR_ANALYSIS = 8;
+
+function setStatus(msg, state = "info") {
+  if (!statusEl) return;
+  statusEl.textContent = msg || "";
+  statusEl.dataset.state = state;
 }
+
+// 初期表示（無反応に見せない）
+setStatus("準備OK。Googleマップの店舗ページで『口コミ』タブを開いてから実行してください。", "info");
 
 async function getActiveTab() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -11,7 +23,7 @@ async function getActiveTab() {
 
 btnOpen?.addEventListener("click", async () => {
   if (btnOpen) btnOpen.disabled = true;
-  setStatus("取得準備中…（口コミ欄をスクロール＆展開します）");
+  setStatus("取得準備中…（口コミ欄をスクロール＆展開します）", "info");
 
   try {
     const tab = await getActiveTab();
@@ -135,17 +147,30 @@ btnOpen?.addEventListener("click", async () => {
 
     const { count, joinedText } = result || {};
     if (!count || !joinedText) {
-      setStatus("口コミが取れませんでした。「口コミ」タブを開き、口コミが見えるまでスクロールして再実行してください。");
+      setStatus(
+        "口コミが取れませんでした。\n\n・Googleマップの店舗ページで『口コミ』タブを開く\n・口コミが見えるまで少しスクロール\n\nを確認して再実行してください。",
+        "error"
+      );
       return;
     }
 
-    // ✅ URLに載せない（431回避）→ /api/push に送って token を受け取る
-    setStatus(`取得：${count}件。送信して解析を開始します…`);
+    // ④ 少数口コミの注意喚起（壊れたように見せない）
+    if (count < MIN_REVIEWS_FOR_ANALYSIS) {
+      setStatus(
+        `取得：${count}件（少なめ）\n\n口コミが少ない店舗は、判定がブレやすいです。\n結果は「参考程度」として確認してください。\n\nこのまま解析を続行します…`,
+        "warn"
+      );
+    } else {
+      setStatus(`取得：${count}件。送信して解析を開始します…`, "info");
+    }
 
     const resp = await fetch("http://localhost:3000/api/push", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: joinedText }),
+      body: JSON.stringify({
+        text: joinedText,
+        meta: { reviewCount: count, collectedAt: new Date().toISOString() },
+      }),
     });
 
     if (!resp.ok) throw new Error(`送信に失敗しました (${resp.status})`);
@@ -153,14 +178,13 @@ btnOpen?.addEventListener("click", async () => {
     const t = data?.token;
     if (!t) throw new Error("tokenが取得できませんでした");
 
-    // ✅ ここが重要：token= に統一
     const url = `http://localhost:3000/check?token=${encodeURIComponent(t)}&autorun=1`;
     await chrome.tabs.create({ url });
 
-    setStatus(`サイトを開きました（取得：${count}件）`);
+    setStatus(`サイトを開きました（取得：${count}件）`, count < MIN_REVIEWS_FOR_ANALYSIS ? "warn" : "info");
   } catch (e) {
     console.error(e);
-    setStatus(`エラー: ${e?.message || e}`);
+    setStatus(`エラー: ${e?.message || e}`, "error");
   } finally {
     if (btnOpen) btnOpen.disabled = false;
   }
