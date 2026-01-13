@@ -7,7 +7,10 @@ function Card({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="card"
       className={cn(
-        "bg-card text-card-foreground flex flex-col gap-6 rounded-xl border py-6 shadow-sm",
+        // Glassy + shaded card (used across the app)
+        "relative overflow-hidden bg-card/70 text-card-foreground flex flex-col gap-6 rounded-2xl border border-border/60 py-6 shadow-[0_10px_30px_-14px_rgba(0,0,0,0.22)] transition-shadow duration-200 hover:shadow-[0_16px_45px_-18px_rgba(0,0,0,0.30)] dark:shadow-[0_12px_38px_-18px_rgba(0,0,0,0.65)] supports-[backdrop-filter]:bg-card/60 backdrop-blur",
+        // subtle highlight (gives depth without looking noisy)
+        "before:pointer-events-none before:absolute before:inset-0 before:bg-gradient-to-br before:from-white/45 before:via-white/8 before:to-transparent dark:before:from-white/12 dark:before:via-white/0 dark:before:to-transparent",
         className
       )}
       {...props}

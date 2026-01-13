@@ -1,5 +1,5 @@
-﻿import ClientCheckPage from "./ClientCheckPage";
+﻿import ClientOnly from "./ClientOnly";
 
 export default function Page() {
-  return <ClientCheckPage />;
+  return <ClientOnly />;
 }
