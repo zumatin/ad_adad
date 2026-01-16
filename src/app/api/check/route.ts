@@ -1,4 +1,4 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+﻿﻿import { NextRequest, NextResponse } from "next/server";
 import { SequenceMatcher } from "./seq";
 
 type Review = { text: string; stars: number | null };
@@ -52,7 +52,7 @@ function parseStarsAndRest(line: string): { stars: number | null; rest: string }
 
 /**
  * 口コミの分割
- * - あなたの joinedText は「レビュー1\n\nレビュー2\n\n...」なので
+ * - joinedText は「レビュー1\n\nレビュー2\n\n...」なので
  * - 空行区切りで block 化するのが最も堅牢
  */
 function splitReviews(raw: string): Review[] {
@@ -143,6 +143,72 @@ function analyze(raw: string) {
     unknown: reviews.filter((r) => r.stars == null).length,
   };
 
+  // ------------------------------
+  // 炎上/ステマ/キャンペーン兆候（テキスト傾向ベースの参考指標）
+  // ※時系列データが無いので「増え方」ではなく「偏り/同質性/感情語」から推定
+  // ------------------------------
+  const knownStars = Math.max(0, N - (stars_breakdown.unknown ?? 0));
+  const extreme = (stars_breakdown["5"] ?? 0) + (stars_breakdown["1"] ?? 0);
+  const polarity = knownStars ? extreme / knownStars : 0; // 0..1
+  const emoRate = N ? emo / N : 0;
+  const shortRate = N ? short / N : 0;
+
+  const basePairs = LIMIT >= 2 ? (LIMIT * (LIMIT - 1)) / 2 : 0;
+  const simDensity = basePairs ? simPairs / basePairs : 0; // 0..1（サンプル内）
+
+  // score: 0(兆候弱い)〜100(兆候強い)
+  let campaignScore = 0;
+  if (N >= 8) {
+    // 極端評価（1★/5★）が多い
+    campaignScore += Math.min(45, Math.max(0, (polarity - 0.45) * 100));
+    // 感情語が多い
+    campaignScore += Math.min(25, Math.max(0, (emoRate - 0.08) * 250));
+    // 短文が多い（キャンペーン投稿に寄りやすい）
+    campaignScore += Math.min(20, Math.max(0, (shortRate - 0.25) * 120));
+    // 似た文章が多い（テンプレ投稿に寄りやすい）
+    campaignScore += Math.min(25, Math.max(0, (simDensity - 0.02) * 600));
+  } else if (N > 0) {
+    // 件数が少ない時は過剰反応しない
+    campaignScore += Math.min(25, polarity * 25);
+    campaignScore += Math.min(15, emoRate * 75);
+    campaignScore += Math.min(10, shortRate * 30);
+    campaignScore += Math.min(15, simDensity * 80);
+  }
+  campaignScore = Math.max(0, Math.min(100, Math.round(campaignScore)));
+
+  const campaignLevel = campaignScore >= 70 ? "強め" : campaignScore >= 45 ? "中" : "弱め";
+
+  const campaignReasons: string[] = [];
+  if (knownStars >= 6 && polarity >= 0.65) {
+    campaignReasons.push(`極端評価(1★/5★)が多い：${Math.round(polarity * 100)}%（星情報あり ${knownStars}件）`);
+  }
+  if (emoRate >= 0.15) {
+    campaignReasons.push(`感情語が多い：${Math.round(emoRate * 100)}%`);
+  }
+  if (shortRate >= 0.35) {
+    campaignReasons.push(`短文が多い：${Math.round(shortRate * 100)}%`);
+  }
+  if (simPairs >= 2) {
+    campaignReasons.push(`類似文が複数：${simPairs}ペア`);
+  }
+  if (campaignReasons.length === 0) {
+    campaignReasons.push("目立つ偏り/テンプレ傾向は強くありません（入力範囲内）");
+  }
+
+  const campaign = {
+    score: campaignScore,
+    level: campaignLevel,
+    reasons: campaignReasons.slice(0, 4),
+    details: {
+      "口コミ件数": N,
+      "星情報あり": knownStars,
+      "極端評価率(1★+5★/星情報あり)": `${Math.round(polarity * 100)}%`,
+      "短文率(<15字)": `${Math.round(shortRate * 100)}%`,
+      "感情語率": `${Math.round(emoRate * 100)}%`,
+      "類似ペア(>0.9)": simPairs,
+    },
+  };
+
   return {
     score,
     verdict: verdictFromScore(score),
@@ -155,6 +221,7 @@ function analyze(raw: string) {
     },
     stars_breakdown,
     samples: pickSamplesForUI(reviews),
+    campaign,
   };
 }
 
