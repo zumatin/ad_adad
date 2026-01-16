@@ -1,10 +1,10 @@
-﻿const btnOpen = document.getElementById("btnOpen");
+﻿// chrome_ext/popup.js （完全版）
+const btnOpen = document.getElementById("btnOpen");
 const statusEl = document.getElementById("status");
 
 // =========================
 // ④ 少数口コミのときの扱い
 // =========================
-// 目安：これ未満だと評価がブレやすいので「参考程度」と明示する
 const MIN_REVIEWS_FOR_ANALYSIS = 8;
 
 function setStatus(msg, state = "info") {
@@ -13,7 +13,6 @@ function setStatus(msg, state = "info") {
   statusEl.dataset.state = state;
 }
 
-// 初期表示（無反応に見せない）
 setStatus("準備OK。Googleマップの店舗ページで『口コミ』タブを開いてから実行してください。", "info");
 
 async function getActiveTab() {
@@ -51,7 +50,7 @@ btnOpen?.addEventListener("click", async () => {
         };
 
         const feed = pickFeed();
-        if (!feed) return { count: 0, joinedText: "" };
+        if (!feed) return { count: 0, joinedText: "", reviews: [] };
 
         // 1) スクロールしてロード
         const SCROLL_STEPS = 14;
@@ -126,7 +125,90 @@ btnOpen?.addEventListener("click", async () => {
           return txt;
         };
 
-        const out = [];
+        // 投稿日の取り方（GoogleマップDOMは揺れるので“複数候補”）
+        const extractDateText = (node) => {
+          const candidates = [
+            node.querySelector("span.rsqaWe"),
+            node.querySelector("span.dehysf"),
+            node.querySelector("span.kvMYJc"),
+            node.querySelector("span[aria-label*='前']"),
+            node.querySelector("span[aria-label*='年前']"),
+            node.querySelector("span[aria-label*='か月前']"),
+            node.querySelector("span[aria-label*='週間前']"),
+            node.querySelector("span[aria-label*='日前']"),
+            // 最後の手段：短いテキストのspanを拾う
+            ...Array.from(node.querySelectorAll("span")).filter((s) => {
+              const t = (s.textContent || "").trim();
+              return t && t.length <= 20 && /前|年|月|日/.test(t);
+            }),
+          ].filter(Boolean);
+
+          for (const el of candidates) {
+            const t = (el.textContent || "").trim();
+            if (t) return t;
+          }
+          return "";
+        };
+
+        // 「2週間前」等 → ISO(YYYY-MM-DD) に寄せる（ざっくりでOK：急増検知が目的）
+        const toISODate = (dateText) => {
+          const t = (dateText || "").trim();
+          if (!t) return "";
+
+          const now = new Date();
+
+          // 例: "2025年12月" / "2025年12月3日"
+          let m = t.match(/(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/);
+          if (m) {
+            const y = Number(m[1]);
+            const mo = Number(m[2]);
+            const d = Number(m[3]);
+            const dt = new Date(y, mo - 1, d);
+            return isNaN(dt.getTime()) ? "" : dt.toISOString().slice(0, 10);
+          }
+          m = t.match(/(\d{4})\s*年\s*(\d{1,2})\s*月/);
+          if (m) {
+            const y = Number(m[1]);
+            const mo = Number(m[2]);
+            const dt = new Date(y, mo - 1, 1);
+            return isNaN(dt.getTime()) ? "" : dt.toISOString().slice(0, 10);
+          }
+
+          // 例: "3日前" / "2週間前" / "5か月前" / "1年前"
+          m = t.match(/(\d+)\s*日\s*前/);
+          if (m) {
+            const n = Number(m[1]);
+            const dt = new Date(now);
+            dt.setDate(dt.getDate() - n);
+            return dt.toISOString().slice(0, 10);
+          }
+          m = t.match(/(\d+)\s*週\s*間?\s*前/);
+          if (m) {
+            const n = Number(m[1]) * 7;
+            const dt = new Date(now);
+            dt.setDate(dt.getDate() - n);
+            return dt.toISOString().slice(0, 10);
+          }
+          m = t.match(/(\d+)\s*か?\s*月\s*前/);
+          if (m) {
+            const n = Number(m[1]);
+            const dt = new Date(now);
+            dt.setMonth(dt.getMonth() - n);
+            return dt.toISOString().slice(0, 10);
+          }
+          m = t.match(/(\d+)\s*年\s*前/);
+          if (m) {
+            const n = Number(m[1]);
+            const dt = new Date(now);
+            dt.setFullYear(dt.getFullYear() - n);
+            return dt.toISOString().slice(0, 10);
+          }
+
+          return "";
+        };
+
+        const reviews = [];
+        const lines = [];
         const seen = new Set();
 
         for (const n of reviewNodes) {
@@ -134,19 +216,24 @@ btnOpen?.addEventListener("click", async () => {
           const text = extractText(n);
           if (!text) continue;
 
+          const dateText = extractDateText(n);
+          const dateISO = toISODate(dateText);
+
           const line = `${stars ? `【${stars}つ星】` : "【星不明】"} ${text}`;
           const key = line.slice(0, 180);
           if (seen.has(key)) continue;
           seen.add(key);
-          out.push(line);
+
+          reviews.push({ text, stars, dateISO, dateText });
+          lines.push(line);
         }
 
-        return { count: out.length, joinedText: out.join("\n\n") };
+        return { count: reviews.length, joinedText: lines.join("\n\n"), reviews };
       },
     });
 
-    const { count, joinedText } = result || {};
-    if (!count || !joinedText) {
+    const { count, joinedText, reviews } = result || {};
+    if (!count || (!joinedText && (!reviews || reviews.length === 0))) {
       setStatus(
         "口コミが取れませんでした。\n\n・Googleマップの店舗ページで『口コミ』タブを開く\n・口コミが見えるまで少しスクロール\n\nを確認して再実行してください。",
         "error"
@@ -154,7 +241,6 @@ btnOpen?.addEventListener("click", async () => {
       return;
     }
 
-    // ④ 少数口コミの注意喚起（壊れたように見せない）
     if (count < MIN_REVIEWS_FOR_ANALYSIS) {
       setStatus(
         `取得：${count}件（少なめ）\n\n口コミが少ない店舗は、判定がブレやすいです。\n結果は「参考程度」として確認してください。\n\nこのまま解析を続行します…`,
@@ -164,13 +250,16 @@ btnOpen?.addEventListener("click", async () => {
       setStatus(`取得：${count}件。送信して解析を開始します…`, "info");
     }
 
+    const payload = {
+      text: joinedText || "",
+      reviews: Array.isArray(reviews) ? reviews : [],
+      meta: { reviewCount: count, collectedAt: new Date().toISOString(), hasDates: true },
+    };
+
     const resp = await fetch("http://localhost:3000/api/push", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        text: joinedText,
-        meta: { reviewCount: count, collectedAt: new Date().toISOString() },
-      }),
+      body: JSON.stringify(payload),
     });
 
     if (!resp.ok) throw new Error(`送信に失敗しました (${resp.status})`);

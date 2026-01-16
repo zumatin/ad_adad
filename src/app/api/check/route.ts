@@ -1,24 +1,16 @@
 ﻿﻿import { NextRequest, NextResponse } from "next/server";
 import { SequenceMatcher } from "./seq";
 
-type Review = { text: string; stars: number | null };
+type Review = { text: string; stars: number | null; dateISO?: string; dateText?: string };
 
-const EMOTION_WORDS = [
-  "最悪",
-  "ひどい",
-  "二度と",
-  "クソ",
-  "最高",
-  "神",
-  "詐欺",
-  "ぼったくり",
-  "ありえない",
-  "やばい",
-  "ヤバい",
-];
+const EMOTION_WORDS = ["最悪", "ひどい", "二度と", "クソ", "最高", "神", "詐欺", "ぼったくり", "ありえない", "やばい", "ヤバい"];
 
 function verdictFromScore(s: number) {
   return s >= 80 ? "比較的安定" : s >= 60 ? "やや注意" : "慎重に判断";
+}
+
+function isISODate(s?: string) {
+  return !!s && /^\d{4}-\d{2}-\d{2}$/.test(s);
 }
 
 /**
@@ -30,19 +22,15 @@ function parseStarsAndRest(line: string): { stars: number | null; rest: string }
   const raw = (line ?? "").trim();
   if (!raw) return { stars: null, rest: "" };
 
-  // 1) 【5つ星】 本文
   const mBox = raw.match(/^【\s*([1-5])\s*つ星\s*】\s*(.*)$/);
   if (mBox) return { stars: Number(mBox[1]), rest: (mBox[2] ?? "").trim() };
 
-  // 2) 5つ星 本文（先頭付近）
   const mTs = raw.match(/^([1-5])\s*つ星[:：]?\s*(.*)$/);
   if (mTs) return { stars: Number(mTs[1]), rest: (mTs[2] ?? "").trim() };
 
-  // 3) ★★★★☆ 本文（★の数を数える / 先頭付近）
   const head = raw.slice(0, 12);
   const stars = (head.match(/★/g) || []).length;
   if (stars >= 1 && stars <= 5) {
-    // 先頭の★群を取り除く
     const rest = raw.replace(/^[★☆\s]+/, "").trim();
     return { stars, rest };
   }
@@ -51,24 +39,19 @@ function parseStarsAndRest(line: string): { stars: number | null; rest: string }
 }
 
 /**
- * 口コミの分割
- * - joinedText は「レビュー1\n\nレビュー2\n\n...」なので
- * - 空行区切りで block 化するのが最も堅牢
+ * 口コミの分割（text入力用）
  */
 function splitReviews(raw: string): Review[] {
   const text = (raw ?? "").replace(/\r\n/g, "\n").trim();
   if (!text) return [];
 
-  // 空行区切り（\n\n）を基本に block 化
   const blocks = text.split(/\n\s*\n+/).map((b) => b.trim()).filter(Boolean);
 
   const out: Review[] = [];
   for (const b of blocks) {
-    // block の1行目に星が入っている想定（拡張の形式）
     const lines = b.split("\n").map((s) => s.trim()).filter(Boolean);
     if (!lines.length) continue;
 
-    // 先頭行から星＋本文を取り出し、残り行も本文に結合
     const first = parseStarsAndRest(lines[0]);
     const restLines = lines.slice(1).join("\n").trim();
 
@@ -78,12 +61,26 @@ function splitReviews(raw: string): Review[] {
     out.push({ stars: first.stars, text: body });
   }
 
-  // もし block で取れなかった時の保険：全文を1レビューとして返す
   if (out.length === 0 && text.length > 0) {
     return [{ stars: null, text }];
   }
 
   return out;
+}
+
+function normalizeIncomingReviews(anyReviews: any): Review[] {
+  if (!Array.isArray(anyReviews)) return [];
+  const out: Review[] = [];
+  for (const r of anyReviews) {
+    const text = typeof r?.text === "string" ? r.text.trim() : "";
+    if (!text) continue;
+
+    const stars = typeof r?.stars === "number" ? r.stars : null;
+    const dateISO = typeof r?.dateISO === "string" ? r.dateISO.trim() : "";
+    const dateText = typeof r?.dateText === "string" ? r.dateText.trim() : "";
+    out.push({ text, stars, dateISO, dateText });
+  }
+  return out.slice(0, 400);
 }
 
 function pickSamplesForUI(reviews: Review[]) {
@@ -104,8 +101,130 @@ function pickSamplesForUI(reviews: Review[]) {
   };
 }
 
-function analyze(raw: string) {
-  const reviews = splitReviews(raw);
+/* =========================
+   時系列：急増 / 短文集中
+   ========================= */
+type TimePoint = { date: string; count: number; shortCount: number };
+type TimeSignals = {
+  enabled: boolean;
+  totalWithDate: number;
+  window7: number;
+  window30: number;
+  ratio7: number;
+  ratio30: number;
+  spikeScore: number; // 0-100
+  shortConcentrationScore: number; // 0-100
+  topBurstDay?: { date: string; count: number; shortCount: number };
+  daily: TimePoint[];
+};
+
+function clamp01(x: number) {
+  if (x < 0) return 0;
+  if (x > 1) return 1;
+  return x;
+}
+
+function ymd(d: Date) {
+  return d.toISOString().slice(0, 10);
+}
+
+function computeTimeSignals(reviews: Review[]): TimeSignals {
+  const dated = reviews.filter((r) => isISODate(r.dateISO));
+  if (dated.length < 8) {
+    return {
+      enabled: false,
+      totalWithDate: dated.length,
+      window7: 0,
+      window30: 0,
+      ratio7: 0,
+      ratio30: 0,
+      spikeScore: 0,
+      shortConcentrationScore: 0,
+      daily: [],
+    };
+  }
+
+  const map = new Map<string, { count: number; shortCount: number }>();
+  for (const r of dated) {
+    const date = r.dateISO!;
+    const text = (r.text || "").trim();
+    const isShort = text.length <= 28; // しきい値（好みで）
+    const cur = map.get(date) || { count: 0, shortCount: 0 };
+    cur.count += 1;
+    if (isShort) cur.shortCount += 1;
+    map.set(date, cur);
+  }
+
+  const daily: TimePoint[] = Array.from(map.entries())
+    .map(([date, v]) => ({ date, count: v.count, shortCount: v.shortCount }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  const now = new Date();
+  const d7 = new Date(now);
+  d7.setDate(d7.getDate() - 7);
+  const d30 = new Date(now);
+  d30.setDate(d30.getDate() - 30);
+
+  const window7 = dated.filter((r) => new Date(r.dateISO!).getTime() >= d7.getTime()).length;
+  const window30 = dated.filter((r) => new Date(r.dateISO!).getTime() >= d30.getTime()).length;
+
+  const totalWithDate = dated.length;
+  const ratio7 = totalWithDate ? window7 / totalWithDate : 0;
+  const ratio30 = totalWithDate ? window30 / totalWithDate : 0;
+
+  // 急増：直近7日平均 / 過去平均との差
+  const ms7 = 1000 * 60 * 60 * 24 * 7;
+  const recentStart = new Date(now.getTime() - ms7);
+
+  const recentDays = new Map<string, number>();
+  for (let i = 0; i < 7; i++) {
+    const dt = new Date(now);
+    dt.setDate(dt.getDate() - i);
+    recentDays.set(ymd(dt), 0);
+  }
+  for (const p of daily) {
+    if (recentDays.has(p.date)) recentDays.set(p.date, p.count);
+  }
+  const recentAvg = Array.from(recentDays.values()).reduce((a, b) => a + b, 0) / 7;
+
+  const pastPoints = daily.filter((p) => new Date(p.date).getTime() < recentStart.getTime());
+  const pastAvg = pastPoints.length ? pastPoints.reduce((a, b) => a + b.count, 0) / Math.max(1, pastPoints.length) : 0.0001;
+
+  const spikeRatio = recentAvg / Math.max(0.25, pastAvg);
+  const spikeScore = Math.round(100 * clamp01((spikeRatio - 1) / 5)); // 6倍で100
+
+  // 短文集中：短文率 × 件数重み の最大
+  let top = { date: "", count: 0, shortCount: 0, score: 0 };
+  for (const p of daily) {
+    const shortRate = p.count ? p.shortCount / p.count : 0;
+    const weight = clamp01(p.count / 10); // 10件以上なら重み1
+    const s = shortRate * weight;
+    if (s > top.score) top = { date: p.date, count: p.count, shortCount: p.shortCount, score: s };
+  }
+  const shortConcentrationScore = Math.round(100 * clamp01(top.score * 1.25));
+
+  const topBurstDay = top.date ? { date: top.date, count: top.count, shortCount: top.shortCount } : undefined;
+
+  return {
+    enabled: true,
+    totalWithDate,
+    window7,
+    window30,
+    ratio7,
+    ratio30,
+    spikeScore,
+    shortConcentrationScore,
+    topBurstDay,
+    daily,
+  };
+}
+
+/* =========================
+   解析本体（既存 + 時系列）
+   ========================= */
+function analyze(textRaw: string, incomingReviews?: Review[]) {
+  // ✅ reviews が来たらそれを優先（拡張）、無ければ従来の splitReviews（手入力）
+  const reviews = (incomingReviews && incomingReviews.length ? incomingReviews : splitReviews(textRaw)) as Review[];
   const N = reviews.length;
   const texts = reviews.map((r) => r.text);
 
@@ -144,8 +263,9 @@ function analyze(raw: string) {
   };
 
   // ------------------------------
-  // 炎上/ステマ/キャンペーン兆候（テキスト傾向ベースの参考指標）
-  // ※時系列データが無いので「増え方」ではなく「偏り/同質性/感情語」から推定
+  // 炎上/ステマ/キャンペーン兆候（参考）
+  // - ベース：既存のテキスト傾向
+  // - 追加：時系列があるときだけ time を加点（急増/短文集中）
   // ------------------------------
   const knownStars = Math.max(0, N - (stars_breakdown.unknown ?? 0));
   const extreme = (stars_breakdown["5"] ?? 0) + (stars_breakdown["1"] ?? 0);
@@ -154,51 +274,54 @@ function analyze(raw: string) {
   const shortRate = N ? short / N : 0;
 
   const basePairs = LIMIT >= 2 ? (LIMIT * (LIMIT - 1)) / 2 : 0;
-  const simDensity = basePairs ? simPairs / basePairs : 0; // 0..1（サンプル内）
+  const simDensity = basePairs ? simPairs / basePairs : 0; // 0..1
 
-  // score: 0(兆候弱い)〜100(兆候強い)
   let campaignScore = 0;
   if (N >= 8) {
-    // 極端評価（1★/5★）が多い
     campaignScore += Math.min(45, Math.max(0, (polarity - 0.45) * 100));
-    // 感情語が多い
     campaignScore += Math.min(25, Math.max(0, (emoRate - 0.08) * 250));
-    // 短文が多い（キャンペーン投稿に寄りやすい）
     campaignScore += Math.min(20, Math.max(0, (shortRate - 0.25) * 120));
-    // 似た文章が多い（テンプレ投稿に寄りやすい）
     campaignScore += Math.min(25, Math.max(0, (simDensity - 0.02) * 600));
   } else if (N > 0) {
-    // 件数が少ない時は過剰反応しない
     campaignScore += Math.min(25, polarity * 25);
     campaignScore += Math.min(15, emoRate * 75);
     campaignScore += Math.min(10, shortRate * 30);
     campaignScore += Math.min(15, simDensity * 80);
   }
-  campaignScore = Math.max(0, Math.min(100, Math.round(campaignScore)));
 
+  // ✅ 時系列（拡張だけ）
+  const time = computeTimeSignals(reviews);
+  if (time.enabled) {
+    // 急増が強いほど加点、短文集中も加点（ただし過剰にしない）
+    campaignScore += Math.min(20, Math.max(0, (time.spikeScore - 30) * 0.35));
+    campaignScore += Math.min(15, Math.max(0, (time.shortConcentrationScore - 25) * 0.30));
+  }
+
+  campaignScore = Math.max(0, Math.min(100, Math.round(campaignScore)));
   const campaignLevel = campaignScore >= 70 ? "強め" : campaignScore >= 45 ? "中" : "弱め";
 
   const campaignReasons: string[] = [];
   if (knownStars >= 6 && polarity >= 0.65) {
     campaignReasons.push(`極端評価(1★/5★)が多い：${Math.round(polarity * 100)}%（星情報あり ${knownStars}件）`);
   }
-  if (emoRate >= 0.15) {
-    campaignReasons.push(`感情語が多い：${Math.round(emoRate * 100)}%`);
+  if (emoRate >= 0.15) campaignReasons.push(`感情語が多い：${Math.round(emoRate * 100)}%`);
+  if (shortRate >= 0.35) campaignReasons.push(`短文が多い：${Math.round(shortRate * 100)}%`);
+  if (simPairs >= 2) campaignReasons.push(`類似文が複数：${simPairs}ペア`);
+
+  if (time.enabled) {
+    campaignReasons.push(`直近7日比率：${Math.round(time.ratio7 * 100)}%（投稿日あり ${time.totalWithDate}件）`);
+    if (time.spikeScore >= 50) campaignReasons.push(`投稿が急増：${time.spikeScore}/100（直近7日が突出）`);
+    if (time.shortConcentrationScore >= 45 && time.topBurstDay) {
+      campaignReasons.push(`同じ日に短文集中：${time.topBurstDay.date}（短文 ${time.topBurstDay.shortCount}/${time.topBurstDay.count}）`);
+    }
   }
-  if (shortRate >= 0.35) {
-    campaignReasons.push(`短文が多い：${Math.round(shortRate * 100)}%`);
-  }
-  if (simPairs >= 2) {
-    campaignReasons.push(`類似文が複数：${simPairs}ペア`);
-  }
-  if (campaignReasons.length === 0) {
-    campaignReasons.push("目立つ偏り/テンプレ傾向は強くありません（入力範囲内）");
-  }
+
+  if (campaignReasons.length === 0) campaignReasons.push("目立つ偏り/テンプレ傾向は強くありません（入力範囲内）");
 
   const campaign = {
     score: campaignScore,
     level: campaignLevel,
-    reasons: campaignReasons.slice(0, 4),
+    reasons: campaignReasons.slice(0, 6),
     details: {
       "口コミ件数": N,
       "星情報あり": knownStars,
@@ -206,7 +329,17 @@ function analyze(raw: string) {
       "短文率(<15字)": `${Math.round(shortRate * 100)}%`,
       "感情語率": `${Math.round(emoRate * 100)}%`,
       "類似ペア(>0.9)": simPairs,
+      ...(time.enabled
+        ? {
+            "時系列_投稿日あり": time.totalWithDate,
+            "時系列_直近7日": time.window7,
+            "時系列_直近30日": time.window30,
+            "時系列_急増スコア": `${time.spikeScore}/100`,
+            "時系列_短文集中スコア": `${time.shortConcentrationScore}/100`,
+          }
+        : {}),
     },
+    time, // ✅ UI側でグラフ描画に使う
   };
 
   return {
@@ -218,6 +351,8 @@ function analyze(raw: string) {
       "極短率(<8字)": `${Math.round((veryShort / Math.max(N, 1)) * 100)}%`,
       "感情語率": `${Math.round((emo / Math.max(N, 1)) * 100)}%`,
       "類似ペア(>0.9)": simPairs,
+      // UIで使いやすいように「時系列enabled」だけ metrics にも置く（任意）
+      "時系列enabled": time.enabled,
     },
     stars_breakdown,
     samples: pickSamplesForUI(reviews),
@@ -228,11 +363,13 @@ function analyze(raw: string) {
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => ({}));
   const text = typeof body?.text === "string" ? body.text : "";
+  const incomingReviews = normalizeIncomingReviews(body?.reviews);
 
-  if (!text.trim()) {
+  // text が空でも reviews があればOK（拡張が reviews だけ送ってきても動く）
+  if (!text.trim() && incomingReviews.length === 0) {
     return NextResponse.json({ error: "text is empty" }, { status: 400 });
   }
 
-  const result = analyze(text);
+  const result = analyze(text, incomingReviews.length ? incomingReviews : undefined);
   return NextResponse.json(result);
 }

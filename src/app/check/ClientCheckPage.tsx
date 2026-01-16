@@ -12,8 +12,23 @@ import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 
 const DebugAccordion = dynamic(() => import("@/components/DebugAccordion"), { ssr: false });
+const TimeBurstChart = dynamic(() => import("@/components/TimeBurstChart"), { ssr: false });
 
-type Review = { text: string; stars: number | null };
+type Review = { text: string; stars: number | null; dateISO?: string; dateText?: string };
+
+type TimeSignals = {
+  enabled: boolean;
+  totalWithDate: number;
+  window7: number;
+  window30: number;
+  ratio7: number;
+  ratio30: number;
+  spikeScore: number;
+  shortConcentrationScore: number;
+  topBurstDay?: { date: string; count: number; shortCount: number };
+  daily: { date: string; count: number; shortCount: number }[];
+};
+
 type Result = {
   score: number;
   verdict: string;
@@ -25,6 +40,7 @@ type Result = {
     level: "弱め" | "中" | "強め" | string;
     reasons: string[];
     details?: Record<string, any>;
+    time?: TimeSignals;
   };
 };
 
@@ -83,10 +99,7 @@ function isProbablyGoogleMapsUrl(s: string) {
   if (!t) return false;
   try {
     const u = new URL(t);
-    return (
-      u.hostname.includes("google.") &&
-      (u.pathname.includes("/maps") || u.pathname.includes("/search") || u.pathname.includes("/place"))
-    );
+    return u.hostname.includes("google.") && (u.pathname.includes("/maps") || u.pathname.includes("/search") || u.pathname.includes("/place"));
   } catch {
     return false;
   }
@@ -95,17 +108,18 @@ function isProbablyGoogleMapsUrl(s: string) {
 export default function ClientCheckPage() {
   const sp = useSearchParams();
 
-  const [mode, setMode] = useState<"url" | "text">("text"); // ✅ B路線：基本はテキスト
+  const [mode, setMode] = useState<"url" | "text">("text");
   const [placeUrl, setPlaceUrl] = useState("");
   const [text, setText] = useState("");
+
+  // ✅ 拡張から復元した reviews を保持（手入力時は空のまま）
+  const [incomingReviews, setIncomingReviews] = useState<Review[]>([]);
 
   const [result, setResult] = useState<Result | null>(null);
   const [loading, setLoading] = useState(false);
   const [autoError, setAutoError] = useState("");
 
-  // ✅ 拡張（token）で来た時は「入力欄を畳む」= ナンセンス対策
   const [showInput, setShowInput] = useState(true);
-
   const resultRef = useRef<HTMLDivElement | null>(null);
 
   const incomingText = useMemo(() => sp.get("r") ?? "", [sp]);
@@ -114,25 +128,31 @@ export default function ClientCheckPage() {
 
   const cameFromExtension = !!incomingToken || (!!incomingText && autorun);
 
-  async function runCheck(input: string) {
+  async function runCheck(input: string, reviews?: Review[]) {
     setLoading(true);
     setResult(null);
     setAutoError("");
     try {
+      const payload: any = { text: input };
+
+      // ✅ reviews がある場合のみ一緒に送る（時系列は拡張のみ）
+      if (Array.isArray(reviews) && reviews.length > 0) payload.reviews = reviews;
+
       const res = await fetch("/api/check", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: input }),
+        body: JSON.stringify(payload),
       });
+
       if (!res.ok) {
         const msg = await res.text().catch(() => "");
         throw new Error(`/api/check failed: ${res.status} ${msg}`);
       }
+
       const json = (await res.json()) as Result;
       setResult(json);
       setTimeout(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
 
-      // ✅ 解析できたら入力欄を自動で畳む（拡張の時だけ）
       if (cameFromExtension) setShowInput(false);
     } catch (e: unknown) {
       console.error(e);
@@ -142,7 +162,7 @@ export default function ClientCheckPage() {
     }
   }
 
-  // token で来た場合：/api/push から復元→autorunなら解析
+  // token で来た場合：/api/push から復元→autorunなら解析（reviewsも復元）
   useEffect(() => {
     if (!incomingToken) return;
     setAutoError("");
@@ -158,12 +178,19 @@ export default function ClientCheckPage() {
 
         const json: any = await res.json();
         const txt = typeof json?.text === "string" ? json.text : "";
-        if (!txt.trim()) throw new Error("復元したテキストが空です（/api/push保存失敗の可能性）");
+        const reviews = Array.isArray(json?.reviews) ? (json.reviews as Review[]) : [];
 
-        setText(txt);
+        if (!txt.trim() && reviews.length === 0) throw new Error("復元したテキスト/レビューが空です（/api/push保存失敗の可能性）");
+
+        // 画面入力欄は txt を優先表示（後方互換）
+        if (txt.trim()) setText(txt);
+        setIncomingReviews(reviews);
         setMode("text");
 
-        if (autorun) setTimeout(() => runCheck(txt), 50);
+        if (autorun) {
+          // ✅ 拡張時は reviews も渡す（時系列ON）
+          setTimeout(() => runCheck(txt || reviews.map((r) => r.text).join("\n\n"), reviews), 50);
+        }
       } catch (e: unknown) {
         console.error(e);
         setAutoError(e instanceof Error ? e.message : String(e));
@@ -172,12 +199,13 @@ export default function ClientCheckPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [incomingToken, autorun]);
 
-  // 旧：?r=... で来た場合（後方互換）
+  // 旧：?r=... で来た場合（後方互換 / 時系列なし）
   useEffect(() => {
     if (!incomingText) return;
     const decoded = decodeURIComponent(incomingText);
     setText(decoded);
     setMode("text");
+    setIncomingReviews([]); // r=はreviews無し扱い
     if (autorun) setTimeout(() => runCheck(decoded), 50);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [incomingText, autorun]);
@@ -195,6 +223,9 @@ export default function ClientCheckPage() {
 
   const urlLooksOk = !placeUrl.trim() || isProbablyGoogleMapsUrl(placeUrl);
 
+  const ts = result?.campaign?.time;
+  const showTime = !!(cameFromExtension && ts?.enabled && Array.isArray(ts.daily) && ts.daily.length > 0);
+
   return (
     <main className="mx-auto max-w-3xl p-6 space-y-6">
       <header className="space-y-1">
@@ -204,7 +235,6 @@ export default function ClientCheckPage() {
 
       <div ref={resultRef} />
 
-      {/* B路線の説明（固定表示） */}
       <Card>
         <CardHeader>
           <CardTitle>使い方（PC / スマホ）</CardTitle>
@@ -220,6 +250,8 @@ export default function ClientCheckPage() {
           {cameFromExtension && (
             <div className="pt-2 text-xs">
               ✅ 拡張から読み込み済み。入力欄は自動で閉じます（必要なら下のボタンで開けます）。
+              <br />
+              <span className="text-muted-foreground">※ 投稿日が取れる場合は「時系列急変」も表示します。</span>
             </div>
           )}
         </CardContent>
@@ -237,7 +269,6 @@ export default function ClientCheckPage() {
         </Card>
       )}
 
-      {/* 入力（畳める） */}
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle>入力</CardTitle>
@@ -271,11 +302,7 @@ export default function ClientCheckPage() {
                 {!urlLooksOk && <div className="text-sm text-red-600">URLの形式がGoogleマップっぽくありません。</div>}
 
                 <div className="flex flex-wrap gap-3">
-                  <Button
-                    type="button"
-                    disabled={!placeUrl.trim() || !urlLooksOk}
-                    onClick={() => window.open(placeUrl.trim(), "_blank", "noopener,noreferrer")}
-                  >
+                  <Button type="button" disabled={!placeUrl.trim() || !urlLooksOk} onClick={() => window.open(placeUrl.trim(), "_blank", "noopener,noreferrer")}>
                     マップを開く（口コミを表示）
                   </Button>
 
@@ -304,19 +331,38 @@ export default function ClientCheckPage() {
                 />
 
                 <div className="flex gap-3 flex-wrap">
-                  <Button onClick={() => runCheck(text)} disabled={loading || !text.trim()}>
+                  <Button
+                    onClick={() => {
+                      // ✅ 手入力は reviews を送らない（時系列OFF）
+                      setIncomingReviews([]);
+                      runCheck(text);
+                    }}
+                    disabled={loading || !text.trim()}
+                  >
                     {loading ? "解析中…" : "解析する"}
                   </Button>
+
                   <Button
                     variant="outline"
                     onClick={() => {
                       setText("");
+                      setIncomingReviews([]);
                       setResult(null);
                       setAutoError("");
                     }}
                   >
                     クリア
                   </Button>
+
+                  {cameFromExtension && incomingReviews.length > 0 && (
+                    <Button
+                      variant="secondary"
+                      onClick={() => runCheck(text || incomingReviews.map((r) => r.text).join("\n\n"), incomingReviews)}
+                      disabled={loading}
+                    >
+                      拡張データで再解析（時系列あり）
+                    </Button>
+                  )}
                 </div>
               </div>
             )}
@@ -324,7 +370,6 @@ export default function ClientCheckPage() {
         )}
       </Card>
 
-      {/* 結果 */}
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle>結果</CardTitle>
@@ -343,7 +388,9 @@ export default function ClientCheckPage() {
                     <div className="space-y-0.5">
                       <div className="text-sm font-medium">炎上/ステマ/キャンペーン兆候（参考）</div>
                       <div className="text-xs text-muted-foreground">
-                        ※時系列やSNS外部情報は見ていません。入力テキストの「偏り/同質性」から推定する目安です。
+                        {showTime
+                          ? "※拡張で取得できた「投稿日（時系列）」も使って、急増/短文集中を検知します。"
+                          : "※時系列やSNS外部情報は見ていません。入力テキストの「偏り/同質性」から推定する目安です。"}
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
@@ -353,18 +400,24 @@ export default function ClientCheckPage() {
                   </div>
 
                   <div className="h-2 rounded-full bg-muted overflow-hidden">
-                    <div
-                      className="h-2 bg-foreground/80"
-                      style={{ width: `${Math.max(0, Math.min(100, result.campaign.score))}%` }}
-                    />
+                    <div className="h-2 bg-foreground/80" style={{ width: `${Math.max(0, Math.min(100, result.campaign.score))}%` }} />
                   </div>
 
                   <ul className="text-sm text-muted-foreground space-y-1 list-disc pl-5">
-                    {result.campaign.reasons?.slice(0, 4).map((t, i) => (
+                    {result.campaign.reasons?.slice(0, 6).map((t, i) => (
                       <li key={`cr-${i}`}>{t}</li>
                     ))}
                   </ul>
                 </div>
+              )}
+
+              {/* ✅ 時系列チャート（拡張 + dateISO あり の時だけ） */}
+              {showTime && (
+                <TimeBurstChart
+                  title="口コミの時系列（直近28日）"
+                  subtitle="件数（太）＋短文（薄）を重ねて表示（ホバーで詳細）"
+                  data={ts!.daily}
+                />
               )}
 
               <Separator />
@@ -414,9 +467,7 @@ export default function ClientCheckPage() {
                     {s2.map((r, i) => (
                       <SampleCard key={`2-${i}`} r={r} tone="mid" />
                     ))}
-                    {s4.length + s3.length + s2.length === 0 && (
-                      <div className="text-sm text-muted-foreground">2〜4★が見つかりませんでした。</div>
-                    )}
+                    {s4.length + s3.length + s2.length === 0 && <div className="text-sm text-muted-foreground">2〜4★が見つかりませんでした。</div>}
                   </div>
                 </div>
 
