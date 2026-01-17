@@ -414,8 +414,8 @@ export default function ClientCheckPage() {
               {/* ✅ 時系列チャート（拡張 + dateISO あり の時だけ） */}
               {showTime && (
                 <TimeBurstChart
-                  title="口コミの時系列（直近28日）"
-                  subtitle="件数（太）＋短文（薄）を重ねて表示（ホバーで詳細）"
+                  title="口コミの時系列（全期間ピーク）"
+                  subtitle="全期間を自動で日/週/月に集計し、件数が多い期間（ピーク中心）だけを表示。右上で「直近28日」にも切替できます。"
                   data={ts!.daily}
                 />
               )}
