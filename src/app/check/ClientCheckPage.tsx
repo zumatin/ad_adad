@@ -16,21 +16,6 @@ const TimeBurstChart = dynamic(() => import("@/components/TimeBurstChart"), { ss
 
 type Review = { text: string; stars: number | null; dateISO?: string; dateText?: string };
 
-/** ★積み上げ用（route.tsが新形式を返す場合に入る） */
-type StarCounts = { s1: number; s2: number; s3: number; s4: number; s5: number; unknown: number };
-
-/**
- * TimeBurstChart 側は後方互換になっているので、
- * ここも daily を「旧形式 + 新形式（stars/lowStarCount）」両対応にしておくのが安全
- */
-type TimePoint = {
-  date: string;
-  count: number;
-  shortCount: number;
-  lowStarCount?: number;
-  stars?: StarCounts;
-};
-
 type TimeSignals = {
   enabled: boolean;
   totalWithDate: number;
@@ -40,8 +25,8 @@ type TimeSignals = {
   ratio30: number;
   spikeScore: number;
   shortConcentrationScore: number;
-  topBurstDay?: { date: string; count: number; shortCount: number; lowStarCount?: number };
-  daily: TimePoint[];
+  topBurstDay?: { date: string; count: number; shortCount: number };
+  daily: { date: string; count: number; shortCount: number }[];
 };
 
 type Result = {
@@ -71,10 +56,10 @@ function campaignVariant(level: string): "default" | "secondary" | "destructive"
   return "destructive";
 }
 
-/** ✅ 急増スコアのバッジ色（LP感） */
-function spikeVariant(score: number): "outline" | "secondary" | "destructive" {
-  if (score >= 70) return "destructive";
-  if (score >= 40) return "secondary";
+function scoreBadgeVariant(n: number): "default" | "secondary" | "destructive" | "outline" {
+  // LP感：高いほど危険色
+  if (n >= 70) return "destructive";
+  if (n >= 40) return "secondary";
   return "outline";
 }
 
@@ -141,7 +126,9 @@ export default function ClientCheckPage() {
   const [loading, setLoading] = useState(false);
   const [autoError, setAutoError] = useState("");
 
+  // 手入力UI用（拡張時はそもそも入力カード自体を出さない）
   const [showInput, setShowInput] = useState(true);
+
   const resultRef = useRef<HTMLDivElement | null>(null);
 
   const incomingText = useMemo(() => sp.get("r") ?? "", [sp]);
@@ -175,6 +162,7 @@ export default function ClientCheckPage() {
       setResult(json);
       setTimeout(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
 
+      // 拡張時は入力UIは使わない前提 → stateも閉じておく（保険）
       if (cameFromExtension) setShowInput(false);
     } catch (e: unknown) {
       console.error(e);
@@ -251,33 +239,14 @@ export default function ClientCheckPage() {
   return (
     <main className="mx-auto max-w-3xl p-6 space-y-6">
       <header className="space-y-1">
-        <h1 className="text-3xl font-bold tracking-tight">口コミ健全度チェック</h1>
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <h1 className="text-3xl font-bold tracking-tight">口コミ健全度チェック</h1>
+          {cameFromExtension && <Badge variant="secondary">Chrome拡張モード</Badge>}
+        </div>
         <p className="text-muted-foreground">※ 口コミテキストの傾向を示す参考情報です。事実認定や店舗評価は行いません。</p>
       </header>
 
       <div ref={resultRef} />
-
-      <Card>
-        <CardHeader>
-          <CardTitle>使い方（PC / スマホ）</CardTitle>
-        </CardHeader>
-        <CardContent className="text-sm text-muted-foreground space-y-2">
-          <div>
-            <b className="text-foreground">PC（おすすめ）</b>：Chrome拡張で自動取得 → 自動入力 → 解析（最強）
-          </div>
-          <div>
-            <b className="text-foreground">スマホ（補助）</b>：口コミを自分でコピー → ここに貼り付け → 解析（規約/安定性◎）
-          </div>
-
-          {cameFromExtension && (
-            <div className="pt-2 text-xs">
-              ✅ 拡張から読み込み済み。入力欄は自動で閉じます（必要なら下のボタンで開けます）。
-              <br />
-              <span className="text-muted-foreground">※ 投稿日が取れる場合は「時系列急変」も表示します。</span>
-            </div>
-          )}
-        </CardContent>
-      </Card>
 
       {autoError && (
         <Card className="border-red-200 bg-red-50/30">
@@ -291,110 +260,122 @@ export default function ClientCheckPage() {
         </Card>
       )}
 
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between">
-          <CardTitle>入力</CardTitle>
-          <Button variant="outline" onClick={() => setShowInput((v) => !v)}>
-            {showInput ? "閉じる" : "開く"}
-          </Button>
-        </CardHeader>
-
-        {showInput && (
-          <CardContent className="space-y-4">
-            <div className="flex gap-2 flex-wrap">
-              <Button type="button" variant={mode === "text" ? "default" : "outline"} onClick={() => setMode("text")}>
-                口コミテキスト（スマホ向け）
-              </Button>
-              <Button type="button" variant={mode === "url" ? "default" : "outline"} onClick={() => setMode("url")}>
-                共有URL（導線）
-              </Button>
-            </div>
-
-            {mode === "url" ? (
-              <div className="space-y-3">
-                <div className="text-sm text-muted-foreground">共有URLを貼って「マップを開く」→口コミをコピーして戻ってきてください。</div>
-
-                <Textarea
-                  placeholder="例）https://maps.app.goo.gl/....  または  https://www.google.com/maps/place/..."
-                  value={placeUrl}
-                  onChange={(e) => setPlaceUrl(e.target.value)}
-                  className="min-h-[90px]"
-                />
-
-                {!urlLooksOk && <div className="text-sm text-red-600">URLの形式がGoogleマップっぽくありません。</div>}
-
-                <div className="flex flex-wrap gap-3">
-                  <Button
-                    type="button"
-                    disabled={!placeUrl.trim() || !urlLooksOk}
-                    onClick={() => window.open(placeUrl.trim(), "_blank", "noopener,noreferrer")}
-                  >
-                    マップを開く（口コミを表示）
-                  </Button>
-
-                  <Button type="button" variant="outline" onClick={() => setMode("text")}>
-                    次へ（貼り付けへ）
-                  </Button>
-
-                  <Button type="button" variant="outline" onClick={() => setPlaceUrl("")}>
-                    クリア
-                  </Button>
-                </div>
+      {/* ✅ 拡張モードでは「使い方BOX」「入力BOX」は不要 → 表示しない */}
+      {!cameFromExtension && (
+        <>
+          <Card>
+            <CardHeader>
+              <CardTitle>使い方（PC / スマホ）</CardTitle>
+            </CardHeader>
+            <CardContent className="text-sm text-muted-foreground space-y-2">
+              <div>
+                <b className="text-foreground">PC（おすすめ）</b>：Chrome拡張で自動取得 → 自動入力 → 解析（最強）
               </div>
-            ) : (
-              <div className="space-y-3">
-                <div className="text-sm text-muted-foreground">
-                  口コミテキストを貼ってください（拡張なら自動入力されます）。
-                  <br />
-                  <span className="text-xs">※ ★が入らない場合、星の内訳は「不明」になります。</span>
-                </div>
-
-                <Textarea
-                  placeholder="ここに口コミを貼り付け（複数件あると精度が上がります）"
-                  value={text}
-                  onChange={(e) => setText(e.target.value)}
-                  className="min-h-[220px]"
-                />
-
-                <div className="flex gap-3 flex-wrap">
-                  <Button
-                    onClick={() => {
-                      // ✅ 手入力は reviews を送らない（時系列OFF）
-                      setIncomingReviews([]);
-                      runCheck(text);
-                    }}
-                    disabled={loading || !text.trim()}
-                  >
-                    {loading ? "解析中…" : "解析する"}
-                  </Button>
-
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      setText("");
-                      setIncomingReviews([]);
-                      setResult(null);
-                      setAutoError("");
-                    }}
-                  >
-                    クリア
-                  </Button>
-
-                  {cameFromExtension && incomingReviews.length > 0 && (
-                    <Button
-                      variant="secondary"
-                      onClick={() => runCheck(text || incomingReviews.map((r) => r.text).join("\n\n"), incomingReviews)}
-                      disabled={loading}
-                    >
-                      拡張データで再解析（時系列あり）
-                    </Button>
-                  )}
-                </div>
+              <div>
+                <b className="text-foreground">スマホ（補助）</b>：口コミを自分でコピー → ここに貼り付け → 解析（規約/安定性◎）
               </div>
+              <div className="pt-2 text-xs text-muted-foreground">
+                ※ 投稿日が取れる場合は「時系列急変」も表示します。
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between">
+              <CardTitle>入力</CardTitle>
+              <Button variant="outline" onClick={() => setShowInput((v) => !v)}>
+                {showInput ? "閉じる" : "開く"}
+              </Button>
+            </CardHeader>
+
+            {showInput && (
+              <CardContent className="space-y-4">
+                <div className="flex gap-2 flex-wrap">
+                  <Button type="button" variant={mode === "text" ? "default" : "outline"} onClick={() => setMode("text")}>
+                    口コミテキスト（スマホ向け）
+                  </Button>
+                  <Button type="button" variant={mode === "url" ? "default" : "outline"} onClick={() => setMode("url")}>
+                    共有URL（導線）
+                  </Button>
+                </div>
+
+                {mode === "url" ? (
+                  <div className="space-y-3">
+                    <div className="text-sm text-muted-foreground">共有URLを貼って「マップを開く」→口コミをコピーして戻ってきてください。</div>
+
+                    <Textarea
+                      placeholder="例）https://maps.app.goo.gl/....  または  https://www.google.com/maps/place/..."
+                      value={placeUrl}
+                      onChange={(e) => setPlaceUrl(e.target.value)}
+                      className="min-h-[90px]"
+                    />
+
+                    {!urlLooksOk && <div className="text-sm text-red-600">URLの形式がGoogleマップっぽくありません。</div>}
+
+                    <div className="flex flex-wrap gap-3">
+                      <Button
+                        type="button"
+                        disabled={!placeUrl.trim() || !urlLooksOk}
+                        onClick={() => window.open(placeUrl.trim(), "_blank", "noopener,noreferrer")}
+                      >
+                        マップを開く（口コミを表示）
+                      </Button>
+
+                      <Button type="button" variant="outline" onClick={() => setMode("text")}>
+                        次へ（貼り付けへ）
+                      </Button>
+
+                      <Button type="button" variant="outline" onClick={() => setPlaceUrl("")}>
+                        クリア
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="text-sm text-muted-foreground">
+                      口コミテキストを貼ってください。
+                      <br />
+                      <span className="text-xs">※ ★が入らない場合、星の内訳は「不明」になります。</span>
+                    </div>
+
+                    <Textarea
+                      placeholder="ここに口コミを貼り付け（複数件あると精度が上がります）"
+                      value={text}
+                      onChange={(e) => setText(e.target.value)}
+                      className="min-h-[220px]"
+                    />
+
+                    <div className="flex gap-3 flex-wrap">
+                      <Button
+                        onClick={() => {
+                          // ✅ 手入力は reviews を送らない（時系列OFF）
+                          setIncomingReviews([]);
+                          runCheck(text);
+                        }}
+                        disabled={loading || !text.trim()}
+                      >
+                        {loading ? "解析中…" : "解析する"}
+                      </Button>
+
+                      <Button
+                        variant="outline"
+                        onClick={() => {
+                          setText("");
+                          setIncomingReviews([]);
+                          setResult(null);
+                          setAutoError("");
+                        }}
+                      >
+                        クリア
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </CardContent>
             )}
-          </CardContent>
-        )}
-      </Card>
+          </Card>
+        </>
+      )}
 
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
@@ -440,18 +421,24 @@ export default function ClientCheckPage() {
               {/* ✅ 時系列チャート（拡張 + dateISO あり の時だけ） */}
               {showTime && (
                 <div className="space-y-2">
-                  {/* ✅ ここに「急増」バッジを追加（LP感） */}
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div className="text-sm font-medium">時系列（急増チェック）</div>
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div className="space-y-0.5">
+                      <div className="text-sm font-medium">口コミの時系列（全期間ピーク）</div>
+                      <div className="text-xs text-muted-foreground">
+                        全期間を自動で日/週/月に集計し、件数が多い期間（ピーク中心）だけを表示。右上で「直近28日」にも切替できます。
+                      </div>
+                    </div>
+
                     <div className="flex items-center gap-2 flex-wrap">
-                      <Badge variant={spikeVariant(ts!.spikeScore)}>急増: {ts!.spikeScore}/100</Badge>
+                      <Badge variant={scoreBadgeVariant(ts!.spikeScore)}>急増: {ts!.spikeScore}/100</Badge>
+                      <Badge variant={scoreBadgeVariant(ts!.shortConcentrationScore)}>短文集中: {ts!.shortConcentrationScore}/100</Badge>
                       <Badge variant="outline">投稿日あり: {ts!.totalWithDate}件</Badge>
                     </div>
                   </div>
 
                   <TimeBurstChart
-                    title="口コミの時系列（全期間ピーク）"
-                    subtitle="全期間を自動で日/週/月に集計し、件数が多い期間（ピーク中心）だけを表示。右上で「直近28日」にも切替できます。"
+                    title=""
+                    subtitle=""
                     data={ts!.daily}
                   />
                 </div>
@@ -522,7 +509,9 @@ export default function ClientCheckPage() {
               <DebugAccordion result={result} />
             </>
           ) : (
-            <div className="text-sm text-muted-foreground">まだ解析結果はありません。入力して「解析する」を押してください。</div>
+            <div className="text-sm text-muted-foreground">
+              {cameFromExtension ? "拡張からのデータを解析中、または解析結果がまだありません。" : "まだ解析結果はありません。入力して「解析する」を押してください。"}
+            </div>
           )}
         </CardContent>
       </Card>
