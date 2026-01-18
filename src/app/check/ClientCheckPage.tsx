@@ -16,6 +16,21 @@ const TimeBurstChart = dynamic(() => import("@/components/TimeBurstChart"), { ss
 
 type Review = { text: string; stars: number | null; dateISO?: string; dateText?: string };
 
+/** ★積み上げ用（route.tsが新形式を返す場合に入る） */
+type StarCounts = { s1: number; s2: number; s3: number; s4: number; s5: number; unknown: number };
+
+/**
+ * TimeBurstChart 側は後方互換になっているので、
+ * ここも daily を「旧形式 + 新形式（stars/lowStarCount）」両対応にしておくのが安全
+ */
+type TimePoint = {
+  date: string;
+  count: number;
+  shortCount: number;
+  lowStarCount?: number;
+  stars?: StarCounts;
+};
+
 type TimeSignals = {
   enabled: boolean;
   totalWithDate: number;
@@ -25,8 +40,8 @@ type TimeSignals = {
   ratio30: number;
   spikeScore: number;
   shortConcentrationScore: number;
-  topBurstDay?: { date: string; count: number; shortCount: number };
-  daily: { date: string; count: number; shortCount: number }[];
+  topBurstDay?: { date: string; count: number; shortCount: number; lowStarCount?: number };
+  daily: TimePoint[];
 };
 
 type Result = {
@@ -54,6 +69,13 @@ function campaignVariant(level: string): "default" | "secondary" | "destructive"
   if (level === "弱め") return "default";
   if (level === "中") return "secondary";
   return "destructive";
+}
+
+/** ✅ 急増スコアのバッジ色（LP感） */
+function spikeVariant(score: number): "outline" | "secondary" | "destructive" {
+  if (score >= 70) return "destructive";
+  if (score >= 40) return "secondary";
+  return "outline";
 }
 
 function StarBar({ label, value, total }: { label: string; value: number; total: number }) {
@@ -302,7 +324,11 @@ export default function ClientCheckPage() {
                 {!urlLooksOk && <div className="text-sm text-red-600">URLの形式がGoogleマップっぽくありません。</div>}
 
                 <div className="flex flex-wrap gap-3">
-                  <Button type="button" disabled={!placeUrl.trim() || !urlLooksOk} onClick={() => window.open(placeUrl.trim(), "_blank", "noopener,noreferrer")}>
+                  <Button
+                    type="button"
+                    disabled={!placeUrl.trim() || !urlLooksOk}
+                    onClick={() => window.open(placeUrl.trim(), "_blank", "noopener,noreferrer")}
+                  >
                     マップを開く（口コミを表示）
                   </Button>
 
@@ -413,11 +439,22 @@ export default function ClientCheckPage() {
 
               {/* ✅ 時系列チャート（拡張 + dateISO あり の時だけ） */}
               {showTime && (
-                <TimeBurstChart
-                  title="口コミの時系列（全期間ピーク）"
-                  subtitle="全期間を自動で日/週/月に集計し、件数が多い期間（ピーク中心）だけを表示。右上で「直近28日」にも切替できます。"
-                  data={ts!.daily}
-                />
+                <div className="space-y-2">
+                  {/* ✅ ここに「急増」バッジを追加（LP感） */}
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="text-sm font-medium">時系列（急増チェック）</div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Badge variant={spikeVariant(ts!.spikeScore)}>急増: {ts!.spikeScore}/100</Badge>
+                      <Badge variant="outline">投稿日あり: {ts!.totalWithDate}件</Badge>
+                    </div>
+                  </div>
+
+                  <TimeBurstChart
+                    title="口コミの時系列（全期間ピーク）"
+                    subtitle="全期間を自動で日/週/月に集計し、件数が多い期間（ピーク中心）だけを表示。右上で「直近28日」にも切替できます。"
+                    data={ts!.daily}
+                  />
+                </div>
               )}
 
               <Separator />
