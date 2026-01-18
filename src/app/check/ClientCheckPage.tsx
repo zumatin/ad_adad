@@ -413,8 +413,7 @@ export default function ClientCheckPage() {
                   title="口コミの時系列（全体ピーク / 直近28日）"
                   subtitle="積み上げ：★別（★5〜★1 + 不明）。右上で「直近28日」に切替すると、棒グラフの対象期間も切り替わります。"
                   data={ts!.daily}
-                  defaultView="peaks"
-                  topN={10}
+                  spikeScore={ts!.spikeScore}
                 />
               )}
 
