@@ -1,26 +1,9 @@
 ﻿﻿import { NextRequest, NextResponse } from "next/server";
 import { SequenceMatcher } from "./seq";
 
-type Review = {
-  text: string;
-  stars: number | null;
-  dateISO?: string;
-  dateText?: string;
-};
+type Review = { text: string; stars: number | null; dateISO?: string; dateText?: string };
 
-const EMOTION_WORDS = [
-  "最悪",
-  "ひどい",
-  "二度と",
-  "クソ",
-  "最高",
-  "神",
-  "詐欺",
-  "ぼったくり",
-  "ありえない",
-  "やばい",
-  "ヤバい",
-];
+const EMOTION_WORDS = ["最悪", "ひどい", "二度と", "クソ", "最高", "神", "詐欺", "ぼったくり", "ありえない", "やばい", "ヤバい"];
 
 function verdictFromScore(s: number) {
   return s >= 80 ? "比較的安定" : s >= 60 ? "やや注意" : "慎重に判断";
@@ -69,10 +52,7 @@ function splitReviews(raw: string): Review[] {
 
   const out: Review[] = [];
   for (const b of blocks) {
-    const lines = b
-      .split("\n")
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const lines = b.split("\n").map((s) => s.trim()).filter(Boolean);
     if (!lines.length) continue;
 
     const first = parseStarsAndRest(lines[0]);
@@ -127,14 +107,16 @@ function pickSamplesForUI(reviews: Review[]) {
 /* =========================
    時系列：急増 / ★別積み上げ
    ========================= */
-type StarCounts = { s1: number; s2: number; s3: number; s4: number; s5: number; unknown: number };
+type StarCounts = { 1: number; 2: number; 3: number; 4: number; 5: number; unknown: number };
+
 type TimePoint = {
-  date: string;
+  date: string; // YYYY-MM-DD
   count: number;
   shortCount: number;
-  lowStarCount: number;
-  stars: StarCounts; // ★積み上げ用
+  lowStarCount: number; // ★1-2
+  stars: StarCounts; // 積み上げ用
 };
+
 type TimeSignals = {
   enabled: boolean;
   totalWithDate: number;
@@ -144,13 +126,9 @@ type TimeSignals = {
   ratio30: number;
   spikeScore: number; // 0-100
   shortConcentrationScore: number; // 0-100
-  topBurstDay?: { date: string; count: number; shortCount: number; lowStarCount: number };
+  topBurstDay?: { date: string; count: number; shortCount: number };
   daily: TimePoint[];
 };
-
-function emptyStars(): StarCounts {
-  return { s1: 0, s2: 0, s3: 0, s4: 0, s5: 0, unknown: 0 };
-}
 
 function clamp01(x: number) {
   if (x < 0) return 0;
@@ -160,6 +138,10 @@ function clamp01(x: number) {
 
 function ymd(d: Date) {
   return d.toISOString().slice(0, 10);
+}
+
+function emptyStars(): StarCounts {
+  return { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, unknown: 0 };
 }
 
 function computeTimeSignals(reviews: Review[]): TimeSignals {
@@ -178,35 +160,40 @@ function computeTimeSignals(reviews: Review[]): TimeSignals {
     };
   }
 
-  const map = new Map<
-    string,
-    { count: number; shortCount: number; lowStarCount: number; stars: StarCounts }
-  >();
+  const map = new Map<string, { count: number; shortCount: number; lowStarCount: number; stars: StarCounts }>();
 
   for (const r of dated) {
     const date = r.dateISO!;
     const text = (r.text || "").trim();
     const isShort = text.length <= 28;
 
-    const cur =
-      map.get(date) ||
-      { count: 0, shortCount: 0, lowStarCount: 0, stars: emptyStars() };
-
+    const cur = map.get(date) || { count: 0, shortCount: 0, lowStarCount: 0, stars: emptyStars() };
     cur.count += 1;
     if (isShort) cur.shortCount += 1;
 
-    // ★内訳
-    if (typeof r.stars === "number") {
-      if (r.stars === 1) cur.stars.s1 += 1;
-      else if (r.stars === 2) cur.stars.s2 += 1;
-      else if (r.stars === 3) cur.stars.s3 += 1;
-      else if (r.stars === 4) cur.stars.s4 += 1;
-      else if (r.stars === 5) cur.stars.s5 += 1;
+    const s = typeof r.stars === "number" ? r.stars : null;
 
-      // 低評価(★1-2)
-      if (r.stars <= 2) cur.lowStarCount += 1;
-    } else {
-      cur.stars.unknown += 1;
+    switch (s) {
+      case 1:
+        cur.stars[1] += 1;
+        cur.lowStarCount += 1;
+        break;
+      case 2:
+        cur.stars[2] += 1;
+        cur.lowStarCount += 1;
+        break;
+      case 3:
+        cur.stars[3] += 1;
+        break;
+      case 4:
+        cur.stars[4] += 1;
+        break;
+      case 5:
+        cur.stars[5] += 1;
+        break;
+      default:
+        cur.stars.unknown += 1;
+        break;
     }
 
     map.set(date, cur);
@@ -251,23 +238,21 @@ function computeTimeSignals(reviews: Review[]): TimeSignals {
   const recentAvg = Array.from(recentDays.values()).reduce((a, b) => a + b, 0) / 7;
 
   const pastPoints = daily.filter((p) => new Date(p.date).getTime() < recentStart.getTime());
-  const pastAvg = pastPoints.length
-    ? pastPoints.reduce((a, b) => a + b.count, 0) / Math.max(1, pastPoints.length)
-    : 0.0001;
+  const pastAvg = pastPoints.length ? pastPoints.reduce((a, b) => a + b.count, 0) / Math.max(1, pastPoints.length) : 0.0001;
 
   const spikeRatio = recentAvg / Math.max(0.25, pastAvg);
   const spikeScore = Math.round(100 * clamp01((spikeRatio - 1) / 5)); // 6倍で100
 
   // 短文集中：短文率 × 件数重み の最大
-  let top = { date: "", count: 0, shortCount: 0, lowStarCount: 0, score: 0 };
+  let top = { date: "", count: 0, shortCount: 0, score: 0 };
   for (const p of daily) {
     const shortRate = p.count ? p.shortCount / p.count : 0;
     const weight = clamp01(p.count / 10); // 10件以上なら重み1
     const s = shortRate * weight;
-    if (s > top.score) top = { date: p.date, count: p.count, shortCount: p.shortCount, lowStarCount: p.lowStarCount, score: s };
+    if (s > top.score) top = { date: p.date, count: p.count, shortCount: p.shortCount, score: s };
   }
   const shortConcentrationScore = Math.round(100 * clamp01(top.score * 1.25));
-  const topBurstDay = top.date ? { date: top.date, count: top.count, shortCount: top.shortCount, lowStarCount: top.lowStarCount } : undefined;
+  const topBurstDay = top.date ? { date: top.date, count: top.count, shortCount: top.shortCount } : undefined;
 
   return {
     enabled: true,
@@ -351,7 +336,7 @@ function analyze(textRaw: string, incomingReviews?: Review[]) {
     campaignScore += Math.min(15, simDensity * 80);
   }
 
-  // ✅ 時系列
+  // ✅ 時系列（拡張だけ）
   const time = computeTimeSignals(reviews);
   if (time.enabled) {
     campaignScore += Math.min(20, Math.max(0, (time.spikeScore - 30) * 0.35));
@@ -362,9 +347,7 @@ function analyze(textRaw: string, incomingReviews?: Review[]) {
   const campaignLevel = campaignScore >= 70 ? "強め" : campaignScore >= 45 ? "中" : "弱め";
 
   const campaignReasons: string[] = [];
-  if (knownStars >= 6 && polarity >= 0.65) {
-    campaignReasons.push(`極端評価(1★/5★)が多い：${Math.round(polarity * 100)}%（星情報あり ${knownStars}件）`);
-  }
+  if (knownStars >= 6 && polarity >= 0.65) campaignReasons.push(`極端評価(1★/5★)が多い：${Math.round(polarity * 100)}%（星情報あり ${knownStars}件）`);
   if (emoRate >= 0.15) campaignReasons.push(`感情語が多い：${Math.round(emoRate * 100)}%`);
   if (shortRate >= 0.35) campaignReasons.push(`短文が多い：${Math.round(shortRate * 100)}%`);
   if (simPairs >= 2) campaignReasons.push(`類似文が複数：${simPairs}ペア`);
@@ -372,9 +355,7 @@ function analyze(textRaw: string, incomingReviews?: Review[]) {
   if (time.enabled) {
     campaignReasons.push(`直近7日比率：${Math.round(time.ratio7 * 100)}%（投稿日あり ${time.totalWithDate}件）`);
     if (time.spikeScore >= 50) campaignReasons.push(`投稿が急増：${time.spikeScore}/100（直近7日が突出）`);
-    if (time.shortConcentrationScore >= 45 && time.topBurstDay) {
-      campaignReasons.push(`同じ日に短文集中：${time.topBurstDay.date}（短文 ${time.topBurstDay.shortCount}/${time.topBurstDay.count}）`);
-    }
+    if (time.shortConcentrationScore >= 45 && time.topBurstDay) campaignReasons.push(`同じ日に短文集中：${time.topBurstDay.date}（短文 ${time.topBurstDay.shortCount}/${time.topBurstDay.count}）`);
   }
 
   if (campaignReasons.length === 0) campaignReasons.push("目立つ偏り/テンプレ傾向は強くありません（入力範囲内）");

@@ -16,6 +16,8 @@ const TimeBurstChart = dynamic(() => import("@/components/TimeBurstChart"), { ss
 
 type Review = { text: string; stars: number | null; dateISO?: string; dateText?: string };
 
+type StarCounts = { 1: number; 2: number; 3: number; 4: number; 5: number; unknown: number };
+
 type TimeSignals = {
   enabled: boolean;
   totalWithDate: number;
@@ -26,7 +28,7 @@ type TimeSignals = {
   spikeScore: number;
   shortConcentrationScore: number;
   topBurstDay?: { date: string; count: number; shortCount: number };
-  daily: { date: string; count: number; shortCount: number }[];
+  daily: { date: string; count: number; shortCount: number; lowStarCount: number; stars: StarCounts }[];
 };
 
 type Result = {
@@ -34,7 +36,7 @@ type Result = {
   verdict: string;
   metrics: Record<string, any>;
   stars_breakdown: Record<string, number>;
-  samples: Record<string, Review[]>; // "1".."5","unknown"
+  samples: Record<string, Review[]>;
   campaign?: {
     score: number;
     level: "弱め" | "中" | "強め" | string;
@@ -56,10 +58,9 @@ function campaignVariant(level: string): "default" | "secondary" | "destructive"
   return "destructive";
 }
 
-function scoreBadgeVariant(n: number): "default" | "secondary" | "destructive" | "outline" {
-  // LP感：高いほど危険色
-  if (n >= 70) return "destructive";
-  if (n >= 40) return "secondary";
+function spikeVariant(s: number): "outline" | "secondary" | "destructive" {
+  if (s >= 70) return "destructive";
+  if (s >= 40) return "secondary";
   return "outline";
 }
 
@@ -119,16 +120,13 @@ export default function ClientCheckPage() {
   const [placeUrl, setPlaceUrl] = useState("");
   const [text, setText] = useState("");
 
-  // ✅ 拡張から復元した reviews を保持（手入力時は空のまま）
   const [incomingReviews, setIncomingReviews] = useState<Review[]>([]);
 
   const [result, setResult] = useState<Result | null>(null);
   const [loading, setLoading] = useState(false);
   const [autoError, setAutoError] = useState("");
 
-  // 手入力UI用（拡張時はそもそも入力カード自体を出さない）
   const [showInput, setShowInput] = useState(true);
-
   const resultRef = useRef<HTMLDivElement | null>(null);
 
   const incomingText = useMemo(() => sp.get("r") ?? "", [sp]);
@@ -143,8 +141,6 @@ export default function ClientCheckPage() {
     setAutoError("");
     try {
       const payload: any = { text: input };
-
-      // ✅ reviews がある場合のみ一緒に送る（時系列は拡張のみ）
       if (Array.isArray(reviews) && reviews.length > 0) payload.reviews = reviews;
 
       const res = await fetch("/api/check", {
@@ -162,7 +158,7 @@ export default function ClientCheckPage() {
       setResult(json);
       setTimeout(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
 
-      // 拡張時は入力UIは使わない前提 → stateも閉じておく（保険）
+      // ✅ 拡張導線のときは入力UIを閉じる（そもそも表示もしない）
       if (cameFromExtension) setShowInput(false);
     } catch (e: unknown) {
       console.error(e);
@@ -192,13 +188,11 @@ export default function ClientCheckPage() {
 
         if (!txt.trim() && reviews.length === 0) throw new Error("復元したテキスト/レビューが空です（/api/push保存失敗の可能性）");
 
-        // 画面入力欄は txt を優先表示（後方互換）
         if (txt.trim()) setText(txt);
         setIncomingReviews(reviews);
         setMode("text");
 
         if (autorun) {
-          // ✅ 拡張時は reviews も渡す（時系列ON）
           setTimeout(() => runCheck(txt || reviews.map((r) => r.text).join("\n\n"), reviews), 50);
         }
       } catch (e: unknown) {
@@ -215,7 +209,7 @@ export default function ClientCheckPage() {
     const decoded = decodeURIComponent(incomingText);
     setText(decoded);
     setMode("text");
-    setIncomingReviews([]); // r=はreviews無し扱い
+    setIncomingReviews([]);
     if (autorun) setTimeout(() => runCheck(decoded), 50);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [incomingText, autorun]);
@@ -239,10 +233,7 @@ export default function ClientCheckPage() {
   return (
     <main className="mx-auto max-w-3xl p-6 space-y-6">
       <header className="space-y-1">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <h1 className="text-3xl font-bold tracking-tight">口コミ健全度チェック</h1>
-          {cameFromExtension && <Badge variant="secondary">Chrome拡張モード</Badge>}
-        </div>
+        <h1 className="text-3xl font-bold tracking-tight">口コミ健全度チェック</h1>
         <p className="text-muted-foreground">※ 口コミテキストの傾向を示す参考情報です。事実認定や店舗評価は行いません。</p>
       </header>
 
@@ -260,7 +251,7 @@ export default function ClientCheckPage() {
         </Card>
       )}
 
-      {/* ✅ 拡張モードでは「使い方BOX」「入力BOX」は不要 → 表示しない */}
+      {/* ✅ 拡張導線でない場合だけ、使い方 + 入力を表示 */}
       {!cameFromExtension && (
         <>
           <Card>
@@ -273,9 +264,6 @@ export default function ClientCheckPage() {
               </div>
               <div>
                 <b className="text-foreground">スマホ（補助）</b>：口コミを自分でコピー → ここに貼り付け → 解析（規約/安定性◎）
-              </div>
-              <div className="pt-2 text-xs text-muted-foreground">
-                ※ 投稿日が取れる場合は「時系列急変」も表示します。
               </div>
             </CardContent>
           </Card>
@@ -313,11 +301,7 @@ export default function ClientCheckPage() {
                     {!urlLooksOk && <div className="text-sm text-red-600">URLの形式がGoogleマップっぽくありません。</div>}
 
                     <div className="flex flex-wrap gap-3">
-                      <Button
-                        type="button"
-                        disabled={!placeUrl.trim() || !urlLooksOk}
-                        onClick={() => window.open(placeUrl.trim(), "_blank", "noopener,noreferrer")}
-                      >
+                      <Button type="button" disabled={!placeUrl.trim() || !urlLooksOk} onClick={() => window.open(placeUrl.trim(), "_blank", "noopener,noreferrer")}>
                         マップを開く（口コミを表示）
                       </Button>
 
@@ -348,7 +332,6 @@ export default function ClientCheckPage() {
                     <div className="flex gap-3 flex-wrap">
                       <Button
                         onClick={() => {
-                          // ✅ 手入力は reviews を送らない（時系列OFF）
                           setIncomingReviews([]);
                           runCheck(text);
                         }}
@@ -386,9 +369,8 @@ export default function ClientCheckPage() {
         <CardContent className="space-y-5">
           {result ? (
             <>
-              <RadialProgress value={result.score} label="健全度スコア" subLabel={`取得：${count}件（入力テキスト）`} />
+              <RadialProgress value={result.score} label="健全度スコア" subLabel={`取得：${count}件`} />
 
-              {/* 炎上/ステマ/キャンペーン兆候（参考） */}
               {result.campaign && (
                 <div className="rounded-2xl border border-border/70 bg-card/60 backdrop-blur p-4 space-y-3">
                   <div className="flex items-center justify-between gap-3 flex-wrap">
@@ -400,9 +382,17 @@ export default function ClientCheckPage() {
                           : "※時系列やSNS外部情報は見ていません。入力テキストの「偏り/同質性」から推定する目安です。"}
                       </div>
                     </div>
-                    <div className="flex items-center gap-2">
+
+                    <div className="flex items-center gap-2 flex-wrap">
                       <Badge variant={campaignVariant(result.campaign.level)}>{result.campaign.level}</Badge>
                       <Badge variant="secondary">{result.campaign.score}/100</Badge>
+
+                      {showTime && (
+                        <>
+                          <Badge variant={spikeVariant(ts!.spikeScore)}>急増 {ts!.spikeScore}/100</Badge>
+                          <Badge variant="outline">投稿日あり {ts!.totalWithDate}件</Badge>
+                        </>
+                      )}
                     </div>
                   </div>
 
@@ -418,30 +408,14 @@ export default function ClientCheckPage() {
                 </div>
               )}
 
-              {/* ✅ 時系列チャート（拡張 + dateISO あり の時だけ） */}
               {showTime && (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between flex-wrap gap-2">
-                    <div className="space-y-0.5">
-                      <div className="text-sm font-medium">口コミの時系列（全期間ピーク）</div>
-                      <div className="text-xs text-muted-foreground">
-                        全期間を自動で日/週/月に集計し、件数が多い期間（ピーク中心）だけを表示。右上で「直近28日」にも切替できます。
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <Badge variant={scoreBadgeVariant(ts!.spikeScore)}>急増: {ts!.spikeScore}/100</Badge>
-                      <Badge variant={scoreBadgeVariant(ts!.shortConcentrationScore)}>短文集中: {ts!.shortConcentrationScore}/100</Badge>
-                      <Badge variant="outline">投稿日あり: {ts!.totalWithDate}件</Badge>
-                    </div>
-                  </div>
-
-                  <TimeBurstChart
-                    title=""
-                    subtitle=""
-                    data={ts!.daily}
-                  />
-                </div>
+                <TimeBurstChart
+                  title="口コミの時系列（全体ピーク / 直近28日）"
+                  subtitle="積み上げ：★別（★5〜★1 + 不明）。右上で「直近28日」に切替すると、棒グラフの対象期間も切り替わります。"
+                  data={ts!.daily}
+                  defaultView="peaks"
+                  topN={10}
+                />
               )}
 
               <Separator />
@@ -458,9 +432,7 @@ export default function ClientCheckPage() {
                 </div>
 
                 {(b["unknown"] ?? 0) === count && (
-                  <div className="text-xs text-muted-foreground">
-                    ※貼り付けテキストに★情報が含まれていないため、星内訳は「不明」扱いです（解析自体はOK）。
-                  </div>
+                  <div className="text-xs text-muted-foreground">※貼り付けテキストに★情報が含まれていないため、星内訳は「不明」扱いです（解析自体はOK）。</div>
                 )}
               </div>
 
@@ -509,9 +481,7 @@ export default function ClientCheckPage() {
               <DebugAccordion result={result} />
             </>
           ) : (
-            <div className="text-sm text-muted-foreground">
-              {cameFromExtension ? "拡張からのデータを解析中、または解析結果がまだありません。" : "まだ解析結果はありません。入力して「解析する」を押してください。"}
-            </div>
+            <div className="text-sm text-muted-foreground">まだ解析結果はありません。</div>
           )}
         </CardContent>
       </Card>
