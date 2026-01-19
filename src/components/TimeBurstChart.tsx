@@ -88,12 +88,21 @@ function granularityForSpan(days: number): "day" | "week" | "month" {
 
 function labelForBucket(key: string, gran: "day" | "week" | "month") {
   if (gran === "day") return fmtMD(key);
+
   if (gran === "month") {
+    // key: YYYY-MM
     const m = key.match(/^(\d{4})-(\d{2})$/);
     if (!m) return key;
-    return `${Number(m[2])}月`;
+
+    // ✅ 年も表示（例: 2023/01）
+    return `${m[1]}/${m[2]}`;
   }
-  return `週 ${fmtMD(key)}`; // week: key is Monday YYYY-MM-DD
+
+  // week: key is Monday YYYY-MM-DD
+  // ✅ 年も入れて表示（例: 2023/01/16週）
+  const mm = key.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!mm) return `週 ${fmtMD(key)}`;
+  return `${mm[1]}/${mm[2]}/${mm[3]}週`;
 }
 
 function badgeVariantForSpike(spikeScore?: number): "default" | "secondary" | "destructive" {
@@ -105,11 +114,8 @@ function badgeVariantForSpike(spikeScore?: number): "default" | "secondary" | "d
 
 function spikeLabel(spikeScore?: number) {
   const s = typeof spikeScore === "number" ? spikeScore : 0;
-
-  // 表示の“演出”
   const fire = s >= 80 ? "🔥🔥" : s >= 65 ? "🔥" : "";
   const head = s >= 45 ? "急増" : "安定";
-
   return `${fire ? fire + " " : ""}${head}: ${s}/100`;
 }
 
@@ -137,13 +143,15 @@ export default function TimeBurstChart({
   defaultView = "peaks",
   topN = 10,
   spikeScore,
+  onSelectDay, // ✅ 追加：直近28日クリック
 }: {
   title: string;
   subtitle?: string;
   data: Point[];
   defaultView?: ViewMode;
   topN?: number;
-  spikeScore?: number; // ✅ 右上に表示
+  spikeScore?: number;
+  onSelectDay?: (dateISO: string) => void;
 }) {
   const [view, setView] = useState<ViewMode>(defaultView);
   const [hover, setHover] = useState<{ x: number; y: number; p: Point; label: string } | null>(null);
@@ -157,9 +165,6 @@ export default function TimeBurstChart({
         meta: "",
         rangeAll: { start: "", end: "" },
         rangeLast28: { start: "", end: "" },
-        sumSeries: 0,
-        gran: "day" as "day" | "week" | "month",
-        peaksCount: 0,
       };
     }
 
@@ -171,7 +176,7 @@ export default function TimeBurstChart({
     const spanDays = Math.max(1, Math.round((last.getTime() - first.getTime()) / (1000 * 60 * 60 * 24)) + 1);
     const gran = granularityForSpan(spanDays);
 
-    // ✅ 直近28日は「今日」ではなく「データ最新日」を基準にする
+    // ✅ 直近28日は「データ最新日」を基準にする
     const anchor = new Date(last);
     const start28 = new Date(anchor);
     start28.setDate(start28.getDate() - 27);
@@ -199,7 +204,7 @@ export default function TimeBurstChart({
       last28Series.push({ key, label: fmtMD(key), p });
     }
 
-    // view=peaks：全期間を bucket 集計 → 多い箇所(topN)だけ表示
+    // peaks：全期間を bucket 集計 → topN
     const bucket = new Map<string, Point>();
     for (const p of sorted) {
       const k = bucketKey(p.date, gran);
@@ -218,16 +223,14 @@ export default function TimeBurstChart({
       .map((x) => x.key);
 
     const peaksSeries = bucketArr.filter((x) => topKeys.includes(x.key));
-
     const series = view === "last28" ? last28Series : peaksSeries;
 
     const max = Math.max(1, ...series.map((x) => x.p.count));
     const sumSeries = series.reduce((a, x) => a + x.p.count, 0);
 
-    // ✅ 「期間・合計件数」をモード別に明確表示
     const meta =
       view === "last28"
-        ? `直近28日（${last28Start}〜${last28End}）／合計 ${sumSeries}件`
+        ? `直近28日（${last28Start}〜${last28End}）／合計 ${sumSeries}件（クリックでその日の口コミ）`
         : `全期間（${allStart}〜${allEnd}）／ピーク ${peaksSeries.length}区間（${gran === "day" ? "日" : gran === "week" ? "週" : "月"}集計）／合計 ${sumSeries}件`;
 
     return {
@@ -236,9 +239,6 @@ export default function TimeBurstChart({
       meta,
       rangeAll: { start: allStart, end: allEnd },
       rangeLast28: { start: last28Start, end: last28End },
-      sumSeries,
-      gran,
-      peaksCount: peaksSeries.length,
     };
   }, [data, view, topN]);
 
@@ -257,7 +257,6 @@ export default function TimeBurstChart({
         </div>
 
         <div className="flex items-center gap-2">
-          {/* ✅ 急増バッジ（右上） */}
           {typeof spikeScore === "number" && (
             <Badge
               variant={badgeVariantForSpike(spikeScore)}
@@ -293,7 +292,6 @@ export default function TimeBurstChart({
               const total = p.count;
               const hTotal = Math.max(2, Math.round((total / computed.max) * 100));
 
-              // 積み上げ順：unknown → 1 → 2 → 3 → 4 → 5（良い評価が上）
               const order: Array<keyof StarCounts> = ["unknown", 1, 2, 3, 4, 5];
 
               let bottom = 0;
@@ -308,20 +306,26 @@ export default function TimeBurstChart({
                 })
                 .filter(Boolean) as Array<{ k: keyof StarCounts; v: number; hh: number; bottom: number }>;
 
+              const clickable = view === "last28" && typeof onSelectDay === "function";
+
               return (
                 <div
                   key={`${key}-${i}`}
-                  className="flex-1 min-w-[6px] relative h-full self-stretch"
+                  className={[
+                    "flex-1 min-w-[6px] relative h-full self-stretch",
+                    clickable ? "cursor-pointer" : "",
+                  ].join(" ")}
+                  onClick={() => {
+                    if (clickable) onSelectDay(key); // ✅ 日付ISO
+                  }}
                   onMouseEnter={(e) => {
                     const rect = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
                     setHover({ x: rect.left + rect.width / 2, y: rect.top, p, label });
                   }}
                   onMouseLeave={() => setHover(null)}
                 >
-                  {/* 外枠（ゼロでも当たり判定） */}
                   <div className="absolute bottom-0 left-0 right-0 rounded-md bg-transparent" style={{ height: `${Math.max(2, hTotal)}%` }} />
 
-                  {/* 積み上げバー */}
                   {segs.map((s) => {
                     const meta = STAR_SEGMENTS.find((x) => x.k === s.k);
                     const cls = meta?.className ?? "bg-slate-300/70";
@@ -345,7 +349,6 @@ export default function TimeBurstChart({
             })}
           </div>
 
-          {/* Xラベル（間引き） */}
           <div className="mt-2 flex items-center gap-1 text-[10px] text-muted-foreground">
             {series.map(({ key, label }, i) => (
               <div key={key} className="flex-1 text-center">
@@ -356,10 +359,7 @@ export default function TimeBurstChart({
         </div>
 
         {hover && (
-          <div
-            className="fixed z-50 rounded-xl border bg-background/95 backdrop-blur px-3 py-2 text-xs shadow-lg"
-            style={{ left: hover.x + 10, top: hover.y - 10 }}
-          >
+          <div className="fixed z-50 rounded-xl border bg-background/95 backdrop-blur px-3 py-2 text-xs shadow-lg" style={{ left: hover.x + 10, top: hover.y - 10 }}>
             <div className="font-medium">
               {hover.label} <span className="text-muted-foreground">({hover.p.date})</span>
             </div>
@@ -371,31 +371,19 @@ export default function TimeBurstChart({
             </div>
 
             <div className="mt-2 grid grid-cols-3 gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
-              <div>
-                ★5: <span className="text-foreground font-semibold">{hover.p.stars?.[5] ?? 0}</span>
-              </div>
-              <div>
-                ★4: <span className="text-foreground font-semibold">{hover.p.stars?.[4] ?? 0}</span>
-              </div>
-              <div>
-                ★3: <span className="text-foreground font-semibold">{hover.p.stars?.[3] ?? 0}</span>
-              </div>
-              <div>
-                ★2: <span className="text-foreground font-semibold">{hover.p.stars?.[2] ?? 0}</span>
-              </div>
-              <div>
-                ★1: <span className="text-foreground font-semibold">{hover.p.stars?.[1] ?? 0}</span>
-              </div>
-              <div>
-                不明: <span className="text-foreground font-semibold">{hover.p.stars?.unknown ?? 0}</span>
-              </div>
+              <div>★5: <span className="text-foreground font-semibold">{hover.p.stars?.[5] ?? 0}</span></div>
+              <div>★4: <span className="text-foreground font-semibold">{hover.p.stars?.[4] ?? 0}</span></div>
+              <div>★3: <span className="text-foreground font-semibold">{hover.p.stars?.[3] ?? 0}</span></div>
+              <div>★2: <span className="text-foreground font-semibold">{hover.p.stars?.[2] ?? 0}</span></div>
+              <div>★1: <span className="text-foreground font-semibold">{hover.p.stars?.[1] ?? 0}</span></div>
+              <div>不明: <span className="text-foreground font-semibold">{hover.p.stars?.unknown ?? 0}</span></div>
             </div>
           </div>
         )}
       </div>
 
       <div className="mt-3 text-xs text-muted-foreground">
-        ※ 「全体ピーク」は全期間を日/週/月に自動集計して多い区間のみ表示。「直近28日」はデータの最新日を基準に28日間の推移を表示します。
+        ※ 案A：クリックで口コミ一覧を開くのは「直近28日」モードのみ。全体ピーク（週/月）は次の段階で対応します。
       </div>
     </div>
   );
