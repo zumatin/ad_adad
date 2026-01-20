@@ -409,8 +409,10 @@ export default function ClientCheckPage() {
               {showTime && (
                 <TimeBurstChart
                   title="口コミの時系列（全期間ピーク）"
-                  subtitle="全期間を自動で日/週/月に集計し、件数が多い期間（ピーク中心）だけを表示。右上で「直近28日」にも切替できます。"
+                  subtitle="棒をクリックすると、その期間の口コミが下に展開されます（★フィルタ可）。右上で「直近28日」に切替できます。"
                   data={ts!.daily}
+                  reviews={incomingReviews}               // ✅ 生口コミを渡す（ここが肝）
+                  spikeScore={ts!.spikeScore}             // ✅ 右上に「急増」バッジ（🔥演出込み）
                 />
               )}
 
