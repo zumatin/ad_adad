@@ -10,11 +10,9 @@ import { Separator } from "@/components/ui/separator";
 import { RadialProgress } from "@/components/ui/radial-progress";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
+import AdSenseBlock from "@/components/AdSenseBlock";
 
-// ✅ Dialog
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-
-const DebugAccordion = dynamic(() => import("@/components/DebugAccordion"), { ssr: false });
 const TimeBurstChart = dynamic(() => import("@/components/TimeBurstChart"), { ssr: false });
 
 type Review = { text: string; stars: number | null; dateISO?: string; dateText?: string };
@@ -29,7 +27,7 @@ type TimeSignals = {
   spikeScore: number;
   shortConcentrationScore: number;
   topBurstDay?: { date: string; count: number; shortCount: number };
-  daily: { date: string; count: number; shortCount: number; lowStarCount: number; stars: any }[];
+  daily: { date: string; count: number; shortCount: number }[];
 };
 
 type Result = {
@@ -37,7 +35,7 @@ type Result = {
   verdict: string;
   metrics: Record<string, any>;
   stars_breakdown: Record<string, number>;
-  samples: Record<string, Review[]>;
+  samples: Record<string, Review[]>; // "1".."5","unknown"
   campaign?: {
     score: number;
     level: "弱め" | "中" | "強め" | string;
@@ -108,12 +106,6 @@ function isProbablyGoogleMapsUrl(s: string) {
   }
 }
 
-function fmtJP(dateISO: string) {
-  const m = dateISO.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!m) return dateISO;
-  return `${Number(m[2])}/${Number(m[3])}`;
-}
-
 export default function ClientCheckPage() {
   const sp = useSearchParams();
 
@@ -121,7 +113,7 @@ export default function ClientCheckPage() {
   const [placeUrl, setPlaceUrl] = useState("");
   const [text, setText] = useState("");
 
-  // ✅ 拡張から復元した reviews を保持
+  // ✅ 拡張から復元した reviews を保持（手入力時は空のまま）
   const [incomingReviews, setIncomingReviews] = useState<Review[]>([]);
 
   const [result, setResult] = useState<Result | null>(null);
@@ -137,17 +129,14 @@ export default function ClientCheckPage() {
 
   const cameFromExtension = !!incomingToken || (!!incomingText && autorun);
 
-  // ✅ クリック→その日の口コミモーダル
-  const [openDay, setOpenDay] = useState(false);
-  const [selectedDay, setSelectedDay] = useState<string>("");
-  const [starFilter, setStarFilter] = useState<"all" | "1" | "2" | "3" | "4" | "5" | "unknown">("all");
-
   async function runCheck(input: string, reviews?: Review[]) {
     setLoading(true);
     setResult(null);
     setAutoError("");
     try {
       const payload: any = { text: input };
+
+      // ✅ reviews がある場合のみ一緒に送る（時系列は拡張のみ）
       if (Array.isArray(reviews) && reviews.length > 0) payload.reviews = reviews;
 
       const res = await fetch("/api/check", {
@@ -165,6 +154,7 @@ export default function ClientCheckPage() {
       setResult(json);
       setTimeout(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
 
+      // 拡張導線では入力欄は使わないので閉じる
       if (cameFromExtension) setShowInput(false);
     } catch (e: unknown) {
       console.error(e);
@@ -174,7 +164,7 @@ export default function ClientCheckPage() {
     }
   }
 
-  // token で来た場合：/api/push から復元→autorunなら解析
+  // token で来た場合：/api/push から復元→autorunなら解析（reviewsも復元）
   useEffect(() => {
     if (!incomingToken) return;
     setAutoError("");
@@ -194,11 +184,13 @@ export default function ClientCheckPage() {
 
         if (!txt.trim() && reviews.length === 0) throw new Error("復元したテキスト/レビューが空です（/api/push保存失敗の可能性）");
 
+        // 画面入力欄は txt を優先表示（後方互換）
         if (txt.trim()) setText(txt);
         setIncomingReviews(reviews);
         setMode("text");
 
         if (autorun) {
+          // ✅ 拡張時は reviews も渡す（時系列ON）
           setTimeout(() => runCheck(txt || reviews.map((r) => r.text).join("\n\n"), reviews), 50);
         }
       } catch (e: unknown) {
@@ -209,13 +201,13 @@ export default function ClientCheckPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [incomingToken, autorun]);
 
-  // 旧：?r=...（後方互換 / 時系列なし）
+  // 旧：?r=... で来た場合（後方互換 / 時系列なし）
   useEffect(() => {
     if (!incomingText) return;
     const decoded = decodeURIComponent(incomingText);
     setText(decoded);
     setMode("text");
-    setIncomingReviews([]);
+    setIncomingReviews([]); // r=はreviews無し扱い
     if (autorun) setTimeout(() => runCheck(decoded), 50);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [incomingText, autorun]);
@@ -236,16 +228,6 @@ export default function ClientCheckPage() {
   const ts = result?.campaign?.time;
   const showTime = !!(cameFromExtension && ts?.enabled && Array.isArray(ts.daily) && ts.daily.length > 0);
 
-  // ✅ 選択日の口コミ（拡張 reviews から絞り込み）
-  const dayReviews = useMemo(() => {
-    if (!selectedDay) return [];
-    const base = incomingReviews.filter((r) => r.dateISO === selectedDay);
-    if (starFilter === "all") return base;
-    if (starFilter === "unknown") return base.filter((r) => r.stars == null);
-    const s = Number(starFilter);
-    return base.filter((r) => r.stars === s);
-  }, [incomingReviews, selectedDay, starFilter]);
-
   return (
     <main className="mx-auto max-w-3xl p-6 space-y-6">
       <header className="space-y-1">
@@ -254,6 +236,23 @@ export default function ClientCheckPage() {
       </header>
 
       <div ref={resultRef} />
+
+      {/* 拡張で来たときは「使い方」BOXは不要（= 解析UIに集中） */}
+      {!cameFromExtension && (
+        <Card>
+          <CardHeader>
+            <CardTitle>使い方（PC / スマホ）</CardTitle>
+          </CardHeader>
+          <CardContent className="text-sm text-muted-foreground space-y-2">
+            <div>
+              <b className="text-foreground">PC（おすすめ）</b>：Chrome拡張で自動取得 → 自動入力 → 解析（最強）
+            </div>
+            <div>
+              <b className="text-foreground">スマホ（補助）</b>：口コミを自分でコピー → ここに貼り付け → 解析（規約/安定性◎）
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {autoError && (
         <Card className="border-red-200 bg-red-50/30">
@@ -267,7 +266,7 @@ export default function ClientCheckPage() {
         </Card>
       )}
 
-      {/* 入力欄（あなたの要望で：拡張時は基本閉じたまま運用OK） */}
+      {/* 拡張導線では「入力」BOXは実質不要なので出さない */}
       {!cameFromExtension && (
         <Card>
           <CardHeader className="flex flex-row items-center justify-between">
@@ -281,10 +280,10 @@ export default function ClientCheckPage() {
             <CardContent className="space-y-4">
               <div className="flex gap-2 flex-wrap">
                 <Button type="button" variant={mode === "text" ? "default" : "outline"} onClick={() => setMode("text")}>
-                  口コミテキスト
+                  口コミテキスト（スマホ向け）
                 </Button>
                 <Button type="button" variant={mode === "url" ? "default" : "outline"} onClick={() => setMode("url")}>
-                  共有URL
+                  共有URL（導線）
                 </Button>
               </div>
 
@@ -302,8 +301,12 @@ export default function ClientCheckPage() {
                   {!urlLooksOk && <div className="text-sm text-red-600">URLの形式がGoogleマップっぽくありません。</div>}
 
                   <div className="flex flex-wrap gap-3">
-                    <Button type="button" disabled={!placeUrl.trim() || !urlLooksOk} onClick={() => window.open(placeUrl.trim(), "_blank", "noopener,noreferrer")}>
-                      マップを開く
+                    <Button
+                      type="button"
+                      disabled={!placeUrl.trim() || !urlLooksOk}
+                      onClick={() => window.open(placeUrl.trim(), "_blank", "noopener,noreferrer")}
+                    >
+                      マップを開く（口コミを表示）
                     </Button>
 
                     <Button type="button" variant="outline" onClick={() => setMode("text")}>
@@ -318,7 +321,9 @@ export default function ClientCheckPage() {
               ) : (
                 <div className="space-y-3">
                   <div className="text-sm text-muted-foreground">
-                    口コミテキストを貼ってください（複数件あると精度が上がります）。
+                    口コミテキストを貼ってください（拡張なら自動入力されます）。
+                    <br />
+                    <span className="text-xs">※ ★が入らない場合、星の内訳は「不明」になります。</span>
                   </div>
 
                   <Textarea
@@ -331,6 +336,7 @@ export default function ClientCheckPage() {
                   <div className="flex gap-3 flex-wrap">
                     <Button
                       onClick={() => {
+                        // ✅ 手入力は reviews を送らない（時系列OFF）
                         setIncomingReviews([]);
                         runCheck(text);
                       }}
@@ -367,15 +373,18 @@ export default function ClientCheckPage() {
         <CardContent className="space-y-5">
           {result ? (
             <>
-              <RadialProgress value={result.score} label="健全度スコア" subLabel={`取得：${count}件`} />
+              <RadialProgress value={result.score} label="健全度スコア" subLabel={`取得：${count}件（入力テキスト）`} />
 
+              {/* 炎上/ステマ/キャンペーン兆候（参考） */}
               {result.campaign && (
                 <div className="rounded-2xl border border-border/70 bg-card/60 backdrop-blur p-4 space-y-3">
                   <div className="flex items-center justify-between gap-3 flex-wrap">
                     <div className="space-y-0.5">
                       <div className="text-sm font-medium">炎上/ステマ/キャンペーン兆候（参考）</div>
                       <div className="text-xs text-muted-foreground">
-                        {showTime ? "※拡張で取得できた投稿日（時系列）を使って急増も検知します。" : "※時系列は使っていません。"}
+                        {showTime
+                          ? "※拡張で取得できた「投稿日（時系列）」も使って、急増/短文集中を検知します。"
+                          : "※時系列やSNS外部情報は見ていません。入力テキストの「偏り/同質性」から推定する目安です。"}
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
@@ -396,17 +405,12 @@ export default function ClientCheckPage() {
                 </div>
               )}
 
+              {/* ✅ 時系列チャート（拡張 + dateISO あり の時だけ） */}
               {showTime && (
                 <TimeBurstChart
-                  title="口コミの時系列（全体ピーク / 直近28日）"
-                  subtitle="直近28日モードでは、棒をクリックするとその日の口コミ一覧が開きます（案A）。"
-                  data={ts!.daily as any}
-                  spikeScore={ts!.spikeScore}
-                  onSelectDay={(dateISO) => {
-                    setSelectedDay(dateISO);
-                    setStarFilter("all");
-                    setOpenDay(true);
-                  }}
+                  title="口コミの時系列（全期間ピーク）"
+                  subtitle="全期間を自動で日/週/月に集計し、件数が多い期間（ピーク中心）だけを表示。右上で「直近28日」にも切替できます。"
+                  data={ts!.daily}
                 />
               )}
 
@@ -422,6 +426,12 @@ export default function ClientCheckPage() {
                   <StarBar label="1★" value={b["1"] ?? 0} total={count} />
                   {(b["unknown"] ?? 0) > 0 && <StarBar label="不明" value={b["unknown"] ?? 0} total={count} />}
                 </div>
+
+                {(b["unknown"] ?? 0) === count && (
+                  <div className="text-xs text-muted-foreground">
+                    ※貼り付けテキストに★情報が含まれていないため、星内訳は「不明」扱いです（解析自体はOK）。
+                  </div>
+                )}
               </div>
 
               <Separator />
@@ -466,61 +476,68 @@ export default function ClientCheckPage() {
                 </div>
               </div>
 
-              <DebugAccordion result={result} />
+              {/* ─────────────────────────────────────────
+                  スポンサー枠（広告）
+                  - AdSense導入前でも崩れない
+                  - 環境変数が無ければプレースホルダ表示
+                 ───────────────────────────────────────── */}
+              <AdSenseBlock className="mt-2" />
+
+              {/* ─────────────────────────────────────────
+                  FAQ（TOPの代わりに、解析ページに集約）
+                 ───────────────────────────────────────── */}
+              <div className="rounded-2xl border bg-card/60 backdrop-blur p-5">
+                <div className="text-sm font-semibold">よくある質問</div>
+                <div className="text-xs text-muted-foreground mt-1">結果を見たあとに多い疑問だけ、短くまとめています。</div>
+
+                <div className="mt-4">
+                  <Accordion type="single" collapsible className="w-full">
+                    <AccordionItem value="q1">
+                      <AccordionTrigger>この分析結果は正確ですか？</AccordionTrigger>
+                      <AccordionContent className="text-sm text-muted-foreground">
+                        公開されている口コミテキストの<strong className="text-foreground">傾向</strong>を可視化した参考指標です。
+                        事実認定や店舗評価を断定するものではありません。
+                      </AccordionContent>
+                    </AccordionItem>
+
+                    <AccordionItem value="q2">
+                      <AccordionTrigger>個人情報は取得していますか？</AccordionTrigger>
+                      <AccordionContent className="text-sm text-muted-foreground">
+                        いいえ。ログイン情報や、個人を特定できる情報の取得は行いません。
+                      </AccordionContent>
+                    </AccordionItem>
+
+                    <AccordionItem value="q3">
+                      <AccordionTrigger>口コミは保存されますか？</AccordionTrigger>
+                      <AccordionContent className="text-sm text-muted-foreground">
+                        分析のために一時的に処理されますが、恒久的な保存や第三者提供を行わない設計を目指しています。
+                        （※今後の公開形態に合わせてポリシーを明記します）
+                      </AccordionContent>
+                    </AccordionItem>
+
+                    <AccordionItem value="q4">
+                      <AccordionTrigger>なぜ「急増」や「炎上」が分かるのですか？</AccordionTrigger>
+                      <AccordionContent className="text-sm text-muted-foreground">
+                        投稿日時系列・短文集中・★分布の偏りなど、複数指標を組み合わせています。
+                        ただし<strong className="text-foreground">確定判断ではなく</strong>、注意喚起の目安です。
+                      </AccordionContent>
+                    </AccordionItem>
+
+                    <AccordionItem value="q5">
+                      <AccordionTrigger>無料で使えますか？</AccordionTrigger>
+                      <AccordionContent className="text-sm text-muted-foreground">
+                        現在は無料で利用できます。将来的に一部機能を有料化する可能性があります。
+                      </AccordionContent>
+                    </AccordionItem>
+                  </Accordion>
+                </div>
+              </div>
             </>
           ) : (
-            <div className="text-sm text-muted-foreground">まだ解析結果はありません。</div>
+            <div className="text-sm text-muted-foreground">まだ解析結果はありません。入力して「解析する」を押してください。</div>
           )}
         </CardContent>
       </Card>
-
-      {/* ✅ クリックした日付の口コミ一覧 */}
-      <Dialog open={openDay} onOpenChange={setOpenDay}>
-        <DialogContent className="max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>
-              {selectedDay ? `${fmtJP(selectedDay)} の口コミ` : "口コミ"}
-              <span className="ml-2 text-sm text-muted-foreground">（{dayReviews.length}件）</span>
-            </DialogTitle>
-          </DialogHeader>
-
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant={starFilter === "all" ? "default" : "outline"} onClick={() => setStarFilter("all")}>
-              全部
-            </Button>
-            {(["5", "4", "3", "2", "1"] as const).map((s) => (
-              <Button key={s} size="sm" variant={starFilter === s ? "default" : "outline"} onClick={() => setStarFilter(s)}>
-                {s}★
-              </Button>
-            ))}
-            <Button size="sm" variant={starFilter === "unknown" ? "default" : "outline"} onClick={() => setStarFilter("unknown")}>
-              不明
-            </Button>
-          </div>
-
-          <div className="mt-3 max-h-[60vh] overflow-auto space-y-3 pr-1">
-            {dayReviews.length > 0 ? (
-              dayReviews.map((r, i) => (
-                <div key={`day-${i}`} className="rounded-xl border bg-card p-4 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <Badge variant="secondary">{r.stars ? `${r.stars}★` : "★不明"}</Badge>
-                    {r.dateText && <div className="text-xs text-muted-foreground">{r.dateText}</div>}
-                  </div>
-                  <div className="text-sm leading-6 whitespace-pre-wrap break-words">{r.text}</div>
-                </div>
-              ))
-            ) : (
-              <div className="text-sm text-muted-foreground">
-                この日付の口コミが見つかりませんでした（拡張が dateISO を取れていない可能性があります）。
-              </div>
-            )}
-          </div>
-
-          <div className="mt-2 text-xs text-muted-foreground">
-            ※ 案A：直近28日モードのみ日付クリック対応。次に案Bで週/月ピークにも対応できます。
-          </div>
-        </DialogContent>
-      </Dialog>
     </main>
   );
 }
