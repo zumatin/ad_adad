@@ -6,12 +6,15 @@ import { Badge } from "@/components/ui/badge";
 
 type StarCounts = { 1: number; 2: number; 3: number; 4: number; 5: number; unknown: number };
 
+/**
+ * ✅ 内部で扱う正規化済みPoint（stars/lowStarCountが無い入力も受けられるように optional）
+ */
 export type Point = {
   date: string; // day: YYYY-MM-DD / week: YYYY-MM-DD(Mon) / month: YYYY-MM
   count: number;
   shortCount: number;
-  lowStarCount: number; // ★1-2
-  stars: StarCounts;
+  lowStarCount?: number; // ★1-2（無い場合あり）
+  stars?: StarCounts; // （無い場合あり）
 };
 
 type Review = { text: string; stars: number | null; dateISO?: string; dateText?: string };
@@ -54,12 +57,12 @@ function sumStars(a: StarCounts, b: StarCounts): StarCounts {
 }
 
 function addPoint(base: Point, x: Point): Point {
-  const stars = sumStars(base.stars, x.stars);
+  const stars = sumStars(base.stars ?? emptyStars(), x.stars ?? emptyStars());
   return {
     date: base.date,
-    count: base.count + x.count,
-    shortCount: base.shortCount + x.shortCount,
-    lowStarCount: base.lowStarCount + x.lowStarCount,
+    count: (base.count ?? 0) + (x.count ?? 0),
+    shortCount: (base.shortCount ?? 0) + (x.shortCount ?? 0),
+    lowStarCount: (base.lowStarCount ?? 0) + (x.lowStarCount ?? 0),
     stars,
   };
 }
@@ -96,13 +99,13 @@ function labelForBucket(key: string, gran: Gran) {
   if (gran === "month") {
     const m = key.match(/^(\d{4})-(\d{2})$/);
     if (!m) return key;
-    return `${m[1]}/${m[2]}`; // ✅ 年付き
+    return `${m[1]}/${m[2]}`; // 年付き
   }
 
   // week: key is Monday YYYY-MM-DD
   const mm = key.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!mm) return `週 ${fmtMD(key)}`;
-  return `${mm[1]}/${mm[2]}/${mm[3]}週`; // ✅ 年付き
+  return `${mm[1]}/${mm[2]}/${mm[3]}週`; // 年付き
 }
 
 function rangeForBucket(key: string, gran: Gran): { start: string; end: string } {
@@ -146,18 +149,16 @@ function toneBadgeClass(stars: number | null) {
 
 /**
  * ✅ 口コミの日付を YYYY-MM-DD に正規化
- * - dateISO が "YYYY-MM-DD" 以外でも救う（例: "2026-01-20T12:34:56Z" / "2026/01/20"）
- * - dateISOが無い場合は dateText からも拾う
  */
 function normalizeReviewYMD(r: Review): string | null {
   const raw = (r.dateISO || r.dateText || "").trim();
   if (!raw) return null;
 
-  // まず "YYYY-MM-DD" を最優先で拾う（ISOに時間が付いててもOK）
+  // "YYYY-MM-DD"（ISOに時間が付いててもOK）
   const m1 = raw.match(/(\d{4})-(\d{2})-(\d{2})/);
   if (m1) return `${m1[1]}-${m1[2]}-${m1[3]}`;
 
-  // 次に "YYYY/MM/DD"
+  // "YYYY/MM/DD"
   const m2 = raw.match(/(\d{4})\/(\d{1,2})\/(\d{1,2})/);
   if (m2) {
     const mm = String(Number(m2[2])).padStart(2, "0");
@@ -165,12 +166,23 @@ function normalizeReviewYMD(r: Review): string | null {
     return `${m2[1]}-${mm}-${dd}`;
   }
 
-  // 最後に Date() で解釈できるなら（曖昧だが保険）
+  // Date() で解釈できるなら
   const d = new Date(raw);
   if (!Number.isNaN(d.getTime())) return ymd(d);
 
   return null;
 }
+
+/**
+ * ✅ 入力data（呼び出し側）: ts.daily が {date,count,shortCount} しか無くても受けられる型
+ */
+type InputPoint = {
+  date: string;
+  count: number;
+  shortCount: number;
+  lowStarCount?: number;
+  stars?: Partial<StarCounts>;
+};
 
 export default function TimeBurstChart({
   title,
@@ -178,12 +190,12 @@ export default function TimeBurstChart({
   data,
   defaultView = "peaks",
   topN = 10,
-  reviews, // ✅ 生口コミ（拡張時のみ）
-  spikeScore, // ✅ 右上バッジ用（任意）
+  reviews,
+  spikeScore,
 }: {
   title: string;
   subtitle?: string;
-  data: Point[]; // ※ 呼び出し側が Point を満たしてなくても、下で吸収する
+  data: InputPoint[]; // ✅ ここが重要（Point[] ではなく InputPoint[]）
   defaultView?: ViewMode;
   topN?: number;
   reviews?: Review[];
@@ -192,7 +204,6 @@ export default function TimeBurstChart({
   const [view, setView] = useState<ViewMode>(defaultView);
   const [hover, setHover] = useState<{ x: number; y: number; p: Point; label: string } | null>(null);
 
-  // ✅ クリック選択（展開表示用）
   const [selected, setSelected] = useState<{
     key: string;
     label: string;
@@ -204,20 +215,36 @@ export default function TimeBurstChart({
   const [starFilter, setStarFilter] = useState<"all" | "unknown" | 1 | 2 | 3 | 4 | 5>("all");
 
   const computed = useMemo(() => {
-    // ✅ dataが Point を満たしてない可能性を吸収（stars/lowStarCountが無い等）
+    // ✅ dataを「正規化済み Point」に変換（dateの崩れも救う）
     const normalized: Point[] = (data || [])
-      .filter((x: any) => x && typeof x.date === "string")
-      .map((x: any) => {
+      .filter((x) => x && typeof x.date === "string")
+      .map((x) => {
+        // date を YYYY-MM-DD に寄せる（崩れてても可能な範囲で補正）
+        let date = String(x.date);
+        const ok = date.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!ok) {
+          const dd = new Date(date);
+          if (!Number.isNaN(dd.getTime())) date = ymd(dd);
+        }
+
         const stars: StarCounts = x.stars ? { ...emptyStars(), ...x.stars } : emptyStars();
         const count = Number(x.count ?? 0) || 0;
         const shortCount = Number(x.shortCount ?? 0) || 0;
         const lowStarCount = Number(x.lowStarCount ?? 0) || 0;
-        return { date: x.date, count, shortCount, lowStarCount, stars };
+
+        return { date, count, shortCount, lowStarCount, stars };
       });
 
     const sorted = [...normalized].sort((a, b) => a.date.localeCompare(b.date));
-    if (sorted.length === 0)
-      return { series: [] as Array<{ key: string; label: string; p: Point }>, max: 1, meta: "", gran: "day" as Gran, spanDays: 0 };
+    if (sorted.length === 0) {
+      return {
+        series: [] as Array<{ key: string; label: string; p: Point }>,
+        max: 1,
+        meta: "",
+        gran: "day" as Gran,
+        spanDays: 0,
+      };
+    }
 
     const first = toDate(sorted[0].date);
     const last = toDate(sorted[sorted.length - 1].date);
@@ -264,7 +291,7 @@ export default function TimeBurstChart({
       .sort((a, b) => a.key.localeCompare(b.key));
 
     const topKeys = [...bucketArr]
-      .sort((a, b) => b.p.count - a.p.count)
+      .sort((a, b) => (b.p.count ?? 0) - (a.p.count ?? 0))
       .slice(0, Math.max(3, topN))
       .map((x) => x.key);
 
@@ -272,8 +299,8 @@ export default function TimeBurstChart({
 
     const series = view === "last28" ? last28Series : peaksSeries;
 
-    const max = Math.max(1, ...series.map((x) => x.p.count));
-    const sum = series.reduce((a, x) => a + x.p.count, 0);
+    const max = Math.max(1, ...series.map((x) => x.p.count ?? 0));
+    const sum = series.reduce((a, x) => a + (x.p.count ?? 0), 0);
 
     let meta = "";
     if (view === "last28") {
@@ -287,25 +314,22 @@ export default function TimeBurstChart({
     return { series, max, meta, gran, spanDays };
   }, [data, view, topN]);
 
-  // ✅ spikeバッジの演出
   const spike = typeof spikeScore === "number" ? Math.max(0, Math.min(100, Math.round(spikeScore))) : null;
-  const spikeLabel = spike == null ? null : spike >= 75 ? `🔥 急増: ${spike}/100` : spike >= 50 ? `急増: ${spike}/100` : `急増: ${spike}/100`;
+  const spikeLabel =
+    spike == null ? null : spike >= 75 ? `🔥 急増: ${spike}/100` : spike >= 50 ? `急増: ${spike}/100` : `急増: ${spike}/100`;
   const spikeVariant = spike == null ? "secondary" : spike >= 75 ? "destructive" : spike >= 50 ? "secondary" : "outline";
 
-  // ✅ 選択期間の口コミ抽出（reviews があるときだけ）
   const selectedReviews = useMemo(() => {
     if (!selected) return [];
     if (!Array.isArray(reviews) || reviews.length === 0) return [];
 
     const { start, end } = selected.range;
 
-    // ✅ ここが今回の本丸：日付を正規化してから比較する
     const out = reviews
       .map((r) => ({ r, d: normalizeReviewYMD(r) }))
       .filter((x) => !!x.d && (x.d as string) >= start && (x.d as string) <= end)
       .map((x) => x.r);
 
-    // ★フィルタ
     const filtered =
       starFilter === "all"
         ? out
@@ -313,7 +337,6 @@ export default function TimeBurstChart({
         ? out.filter((r) => r.stars == null)
         : out.filter((r) => r.stars === starFilter);
 
-    // 見やすい順：低評価→高評価
     filtered.sort((a, b) => (a.stars ?? 99) - (b.stars ?? 99));
     return filtered.slice(0, 80);
   }, [selected, reviews, starFilter]);
@@ -378,12 +401,10 @@ export default function TimeBurstChart({
               const total = p.count ?? 0;
               const hTotal = Math.max(2, Math.round((total / computed.max) * 100));
 
-              // ✅ stars/lowStarCount が無い入力でも崩れない
               const stars = p.stars ? { ...emptyStars(), ...p.stars } : emptyStars();
               const lowStarCount = Number(p.lowStarCount ?? 0) || 0;
               const shortCount = Number(p.shortCount ?? 0) || 0;
 
-              // 積み上げ：下から unknown → 1 → 2 → 3 → 4 → 5
               const order: Array<keyof StarCounts> = ["unknown", 1, 2, 3, 4, 5];
 
               let bottom = 0;
@@ -495,7 +516,6 @@ export default function TimeBurstChart({
         )}
       </div>
 
-      {/* ✅ LP感：クリックで“下に展開” */}
       {selected && (
         <div className="mt-4 rounded-2xl border bg-background/60 backdrop-blur p-4">
           <div className="flex items-start justify-between gap-3 flex-wrap">
@@ -512,7 +532,6 @@ export default function TimeBurstChart({
             </div>
           </div>
 
-          {/* フィルタ */}
           <div className="mt-3 flex flex-wrap gap-2">
             <Button size="sm" variant={starFilter === "all" ? "default" : "outline"} onClick={() => setStarFilter("all")}>
               ALL
@@ -532,7 +551,11 @@ export default function TimeBurstChart({
             <Button size="sm" variant={starFilter === 1 ? "default" : "outline"} onClick={() => setStarFilter(1)}>
               ★1
             </Button>
-            <Button size="sm" variant={starFilter === "unknown" ? "default" : "outline"} onClick={() => setStarFilter("unknown")}>
+            <Button
+              size="sm"
+              variant={starFilter === "unknown" ? "default" : "outline"}
+              onClick={() => setStarFilter("unknown")}
+            >
               不明
             </Button>
           </div>
@@ -545,10 +568,9 @@ export default function TimeBurstChart({
             <div className="mt-4 text-sm text-muted-foreground">この期間は口コミがありません。</div>
           ) : selectedReviews.length === 0 ? (
             <div className="mt-4 text-sm text-muted-foreground">
-              該当する口コミがありません（フィルタ条件を変えてみてください）。<br />
-              <span className="text-xs">
-                ※ dateISO/dateText の形式が崩れている場合もあります（この版は大抵救えます）。
-              </span>
+              該当する口コミがありません（フィルタ条件を変えてみてください）。
+              <br />
+              <span className="text-xs">※ dateISO/dateText の形式が崩れている場合もあります（この版は大抵救えます）。</span>
             </div>
           ) : (
             <div className="mt-4 grid gap-3">
