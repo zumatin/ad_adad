@@ -1,0 +1,14 @@
+﻿{
+  "manifest_version": 3,
+  "name": "口コミワンクリック取得",
+  "version": "0.2.0",
+  "description": "Googleマップの表示中口コミを抽出して、サイトで自動解析します（結果表示はサイト側）",
+  "permissions": ["activeTab", "scripting", "tabs"],
+  "host_permissions": [
+    "http://localhost:3000/*"
+  ],
+  "action": {
+    "default_title": "口コミチェック",
+    "default_popup": "popup.html"
+  }
+}

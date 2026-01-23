@@ -256,7 +256,7 @@ btnOpen?.addEventListener("click", async () => {
       meta: { reviewCount: count, collectedAt: new Date().toISOString(), hasDates: true },
     };
 
-    const resp = await fetch("http://localhost:3000/api/push", {
+    const resp = await fetch("https://ad-adad.vercel.app/api/push", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -267,7 +267,7 @@ btnOpen?.addEventListener("click", async () => {
     const t = data?.token;
     if (!t) throw new Error("tokenが取得できませんでした");
 
-    const url = `http://localhost:3000/check?token=${encodeURIComponent(t)}&autorun=1`;
+    const url = `https://ad-adad.vercel.app/check?token=${encodeURIComponent(t)}&autorun=1`;
     await chrome.tabs.create({ url });
 
     setStatus(`サイトを開きました（取得：${count}件）`, count < MIN_REVIEWS_FOR_ANALYSIS ? "warn" : "info");

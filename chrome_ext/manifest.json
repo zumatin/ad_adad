@@ -1,14 +1,21 @@
 ﻿{
   "manifest_version": 3,
-  "name": "口コミワンクリック取得（試作）",
-  "version": "0.2.0",
-  "description": "Googleマップの表示中口コミを抽出して、サイトで自動解析します（結果表示はサイト側）",
-  "permissions": ["activeTab", "scripting", "tabs"],
+  "name": "Googleマップ 口コミ健全度チェック",
+  "version": "1.0.0",
+  "description": "Googleマップの口コミを取得し、投稿傾向（時系列）や評価の偏りなどを解析して可視化します（結果表示はWeb側）。",
+  "permissions": ["activeTab", "scripting", "storage", "tabs"],
   "host_permissions": [
-    "http://localhost:3000/*"
+    "https://www.google.com/maps/*",
+    "https://maps.app.goo.gl/*",
+    "https://ad-adad.vercel.app/*"
   ],
   "action": {
     "default_title": "口コミチェック",
     "default_popup": "popup.html"
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
   }
 }
